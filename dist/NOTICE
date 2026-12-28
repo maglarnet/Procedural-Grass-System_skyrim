@@ -1,0 +1,40 @@
+NMN_GrassSystem
+Copyright (c) 2026 NearMidnightNow (also published as Maglarnet / NMN).
+
+Licensed under GNU GPL version 3 only (GPL-3.0-only). See LICENSE.
+
+Community Shaders (GPLv3)
+  https://github.com/community-shaders/skyrim-community-shaders
+
+  src/ActorShapes.cpp and src/ActorShapes.h adapt the collision-shape helpers
+  from src/Utils/ActorUtils.cpp and src/Utils/ActorUtils.h. Upstream
+  contributors include Alan Tse, doodlum and Dawntic.
+
+  Engine update and render hook references, renderer-camera layouts, the
+  motion vector convention and the way complex grass textures are recognised
+  follow Community Shaders. Credit to its contributors.
+
+Other projects by NMN
+  src/ContactField.h, ContactShaders.h, ContactGpu.cpp, ContactGather.cpp and
+  CollisionRadius.h port the floor field of NMN_DynamicGrass, which ports
+  NMN's own Community Shaders Snow Collision feature.
+  src/StateGuard.h, SunShadow, LandMask.h, GrassGround.cpp, GrassEnvironment.cpp
+  and parts of src/Plugin.cpp and src/GrassShaders.h adapt code of NMN_Particles.
+
+CommonLibSSE-NG (GPL-3.0-or-later with exceptions; parts MIT)
+  https://github.com/alandtse/CommonLibSSE-NG
+  A submodule in extern/, under its own licence. Its texts are in
+  dist/licenses/CommonLibSSE-NG.
+
+fflate (MIT)
+  https://github.com/101arrowz/fflate
+  Bundled with the plant generator as NMN_Plant_Generator/vendor/fflate.min.js;
+  its licence is beside it.
+
+Techniques
+  Textured plants use Christian Schueler's cotangent frame for normal mapping,
+  and the sky's highlight uses Brian Karis's fit of the environment BRDF.
+  The implementations are NMN's.
+
+The plants and grass looks in dist/ were made with the plant generator. The
+plants are CC0-1.0, as each file states. No game assets are included.

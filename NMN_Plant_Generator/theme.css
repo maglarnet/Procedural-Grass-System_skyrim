@@ -1,0 +1,39 @@
+header{flex-wrap:wrap;gap:12px}
+header .actions{flex-wrap:wrap;align-items:center}
+#themeSwitch{display:inline-flex;align-items:center;gap:8px;padding:7px 10px;font-size:13px;font-weight:500;white-space:nowrap;line-height:20px}
+#themeSwitch::before{content:"";width:30px;height:17px;border-radius:20px;background:radial-gradient(circle at 8.5px 50%,#fff 5.5px,transparent 6px),#717c70}
+#themeSwitch[aria-checked=true]::before{background:radial-gradient(circle at 21.5px 50%,#233629 5.5px,transparent 6px),#aacba5}
+:root[data-theme=dark]{
+ color-scheme:dark;
+ --bg:#181e1c;--panel:#212a26;--input:#2b3630;--edge:#435149;
+ --text:#e0e6dc;--muted:#b0beb3;--accent:#accea4;--selected:#364d3e;
+ scrollbar-color:#55675d #202823;
+}
+:where([data-theme=dark]) body,:root[data-theme=dark] .previewDock{background:var(--bg);color:var(--text)}
+[data-theme=dark] :is(header,footer,nav,.group,.addbar,#batchFields details,#batchForm>details,#mix>div){border-color:var(--edge)}
+[data-theme=dark] :is(aside,#assembly,.rulesLayout section,dialog,#meshDialog,.meter,.transport){
+ background:var(--panel);color:var(--text);border-color:var(--edge)
+}
+[data-theme=dark] dialog::backdrop{background:#0d1412b8}
+[data-theme=dark] :is(.intro small,.panelhead small,.sectionline span,.version,.specNo,.meter em,.note,footer,.treeRow small,#mix small,#cards small,#groundCount,#grounds button small,.brand i){color:var(--muted)}
+[data-theme=dark] :is(.group,.feedback,#grounds h3){color:var(--accent)}
+[data-theme=dark] :is(.over,.error,#meshError,#batchError){color:#ffac98!important}
+[data-theme=dark] :is(input:not([type=range]),select,.button,button:where(:not(nav button,.seg button,.stagefoot button,.treeRow,#grounds button,#speciesTabs button))){
+ color:var(--text);background:var(--input);border-color:#526257
+}
+[data-theme=dark] input{accent-color:var(--accent)}
+[data-theme=dark] input::placeholder{color:#acb8ae;opacity:1}
+[data-theme=dark] :is(button,.button):enabled:hover,[data-theme=dark] .button:hover{filter:brightness(1.13)}
+[data-theme=dark] :is(button,input,select,.button,#speciesTabs button):focus-visible{outline:2px solid #e8c38b;outline-offset:2px}
+[data-theme=dark] :is(button.primary,#speciesTabs button[aria-selected=true]){background:#a7c7a0;color:#17291f;border-color:#a7c7a0}
+[data-theme=dark] :is(.seg,#speciesTabs){background:#151c19}
+[data-theme=dark] :is(.seg button,#speciesTabs button,nav button,.treeRow,#grounds button){color:var(--text)}
+[data-theme=dark] nav button[aria-pressed=true]{color:var(--accent);border-color:var(--accent)}
+[data-theme=dark] :is(.seg button[aria-pressed=true],.treeRow[aria-pressed=true],#grounds button[aria-pressed=true],button.preset[aria-pressed=true]){background:var(--selected);color:#e6f4df}
+[data-theme=dark] button.preset[aria-pressed=true]{border-color:#97bd91;box-shadow:inset 0 0 0 1px #97bd91}
+[data-theme=dark] :is(#grounds h3,.bar){background:#334039}
+[data-theme=dark] .bar b{background:#93b88b}
+[data-theme=dark] .over .bar b{background:#e58f77}
+[data-theme=dark] .profile{background:#39453f}
+[data-theme=dark] :is(.preset canvas,#cards img){background:#414d45;border-radius:5px}
+[data-theme=dark] :is(#grounds button,.treeRow,nav button):hover{background:#35443c}
