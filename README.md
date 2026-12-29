@@ -19,6 +19,7 @@ Licensed under the **GNU General Public License, version 3 only (GPL-3.0-only)**
 - [Address Library for SKSE Plugins](https://www.nexusmods.com/skyrimspecialedition/mods/32444).
 - Optional: [SKSE Menu Framework](https://www.nexusmods.com/skyrimspecialedition/mods/120352) for the in-game settings page.
 - Optional: Seasons of Skyrim. The grass then follows its seasons.
+- Optional: [SkyBuild](https://www.nexusmods.com/skyrimspecialedition/mods/196275). Grass moves with the ground you reshape. Far grass keeps to the original ground.
 
 The plugin does not remove the game's own grass or another grass mod's. If you see both, turn the game's grass off: set `bAllowCreateGrass=0` under `[Grass]` in `Skyrim.ini`.
 

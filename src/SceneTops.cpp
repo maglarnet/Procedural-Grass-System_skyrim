@@ -2,6 +2,7 @@
 #include "SceneTops.h"
 #include <algorithm>
 #include <cmath>
+#include <cstring>
 #include <limits>
 namespace NMN::Grass {
 std::vector<float> SceneTops::SetTile(CellKey key,std::vector<float> tops,float time,bool settled) {
@@ -11,6 +12,13 @@ std::vector<float> SceneTops::SetTile(CellKey key,std::vector<float> tops,std::v
     if(tops.size()!=static_cast<std::size_t>(kSize)*kSize)return {};
     if(rules.size()!=tops.size())rules.clear();
     auto& tile=tiles_[key];std::swap(tile.tops,tops);tile.rules=std::move(rules);tile.time=time;tile.settled=settled;
+    tile.land.clear();
+    if(!tile.rules.empty()&&std::memchr(tile.rules.data(),kLandRule,tile.rules.size())) {
+        tile.land.assign(tile.tops.size(),kEmpty);
+        for(std::size_t i=0;i<tile.tops.size();++i)if(tile.rules[i]==kLandRule) {tile.land[i]=tile.tops[i];tile.tops[i]=kEmpty;tile.rules[i]=0;}
+        if(!FillLand(tile.land,kSize,kEmpty*0.5f))tile.land.clear();
+        else for(std::size_t i=0;i<tile.tops.size();++i)if(tile.tops[i]>kEmpty*0.5f)tile.land[i]=std::min(tile.land[i],tile.tops[i]);
+    }
     return tops;
 }
 const SceneTops::Tile* SceneTops::TexelAt(long long gx,long long gy,std::size_t& index) const {
@@ -40,6 +48,37 @@ std::optional<float> SceneTops::HeightOn(float x,float y,std::uint8_t rule) cons
         h[k]=tile->tops[index];
     }
     return (h[0]*(1-ax)+h[1]*ax)*(1-ay)+(h[2]*(1-ax)+h[3]*ax)*ay;
+}
+std::optional<SceneTops::Land> SceneTops::LandAt(float x,float y) const {
+    if(!std::isfinite(x)||!std::isfinite(y))return {};
+    const CellKey key{static_cast<int>(std::floor(x/kCell)),static_cast<int>(std::floor(y/kCell))};
+    const auto it=tiles_.find(key);if(it==tiles_.end()||it->second.land.empty())return {};
+    const auto& tile=it->second;
+    const float lx=(x-static_cast<float>(key.x)*kCell)/kTexel,ly=(y-static_cast<float>(key.y)*kCell)/kTexel;
+    const int last=static_cast<int>(kSize)-1;
+    const int ix=std::clamp(static_cast<int>(std::floor(lx-0.5f)),0,last-1),iy=std::clamp(static_cast<int>(std::floor(ly-0.5f)),0,last-1);
+    const float ax=lx-0.5f-static_cast<float>(ix),ay=ly-0.5f-static_cast<float>(iy);
+    auto at=[&](int px,int py){return tile.land[static_cast<std::size_t>(py)*kSize+static_cast<std::size_t>(px)];};
+    const float h00=at(ix,iy),h10=at(ix+1,iy),h01=at(ix,iy+1),h11=at(ix+1,iy+1);
+    Land land;
+    land.height=(h00*(1-ax)+h10*ax)*(1-ay)+(h01*(1-ax)+h11*ax)*ay;
+    land.gx=((h10-h00)*(1-ay)+(h11-h01)*ay)/kTexel;land.gy=((h01-h00)*(1-ax)+(h11-h10)*ax)/kTexel;
+    land.covered=tile.tops[static_cast<std::size_t>(std::clamp(static_cast<int>(ly),0,last))*kSize+static_cast<std::size_t>(std::clamp(static_cast<int>(lx),0,last))]>kEmpty*0.5f;
+    return land;
+}
+unsigned SceneTops::LandTiles() const {
+    return static_cast<unsigned>(std::count_if(tiles_.begin(),tiles_.end(),[](const auto& entry){return !entry.second.land.empty();}));
+}
+std::vector<float> SceneTops::LandSamples(CellKey key,std::vector<bool>* covered) const {
+    if(covered)covered->clear();
+    std::vector<float> out;const auto it=tiles_.find(key);if(it==tiles_.end()||it->second.land.empty())return out;
+    constexpr unsigned step=kSize/kGroundSamples;static_assert(kSize%kGroundSamples==0&&kGroundSampleFirst==kTexel*0.5f);
+    out.reserve(static_cast<std::size_t>(kGroundSamples)*kGroundSamples);
+    for(unsigned y=0;y<kSize;y+=step)for(unsigned x=0;x<kSize;x+=step) {
+        const auto i=static_cast<std::size_t>(y)*kSize+x;out.push_back(it->second.land[i]);
+        if(covered)covered->push_back(it->second.tops[i]>kEmpty*0.5f);
+    }
+    return out;
 }
 bool SceneTops::Covers(float x,float y) const {
     if(!std::isfinite(x)||!std::isfinite(y))return false;

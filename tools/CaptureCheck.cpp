@@ -32,13 +32,14 @@ std::array<float,12> Rows(float scale,float rotate,float tx,float ty,float tz) {
     const float c=std::cos(rotate)*scale,s=std::sin(rotate)*scale;
     return {c,-s,0,tx, s,c,0,ty, 0,0,scale,tz};
 }
-constexpr std::uint64_t kVertex=1<<0,kUV=1<<1,kNormal=1<<3,kTangent=1<<4,kColors=1<<5,kSkinned=1<<6,kFull=0x400;
+constexpr std::uint64_t kVertex=1<<0,kUV=1<<1,kNormal=1<<3,kTangent=1<<4,kColors=1<<5,kSkinned=1<<6,kLandData=1<<7,kFull=0x400;
 std::uint64_t Desc(unsigned position,std::uint64_t flags,bool fullFlag=false) {
     std::uint64_t desc=0;unsigned offset=position;
-    for(unsigned a=1;a<9;++a)if(flags&(1ull<<a)) {desc|=static_cast<std::uint64_t>(offset/4)<<(4*a+4);offset+=a==6?12:4;}
+    for(unsigned a=1;a<9;++a)if(flags&(1ull<<a)) {desc|=static_cast<std::uint64_t>(offset/4)<<(4*a+4);offset+=a==6?12:a==7?8:4;}
     return desc|(offset/4)|((flags|(fullFlag?kFull:0))<<44);
 }
 constexpr std::uint64_t kSeenInGame=0x0003B00007650408;
+constexpr std::uint64_t kRedrawnLand=(0xBBull<<44)|(8ull<<32)|(7ull<<24)|(6ull<<20)|(5ull<<16)|(4ull<<8)|10;
 void CheckVertexDesc() {
     const auto seen=DecodeVertexDesc(kSeenInGame);
     Require(seen.valid&&seen.stride==32&&seen.fullPrecision,"the game's 32-byte description without the full-precision flag has float positions");
@@ -52,6 +53,9 @@ void CheckVertexDesc() {
     Require(!DecodeVertexDesc(Desc(0,kUV|kNormal|kTangent|kColors)).valid,"a description without positions is refused");
     Require(!DecodeVertexDesc(Desc(8,kVertex|kUV|kNormal|kTangent|kColors|kSkinned)).valid,"a skinned description is refused");
     Require(DecodeVertexDesc(Desc(8,kVertex|kUV|kNormal|kTangent|kColors)|0x40).valid,"the dynamic size field (bits 4-7) changes nothing");
+    const auto land=DecodeVertexDesc(kRedrawnLand);
+    Require(land.valid&&land.stride==40&&land.fullPrecision,"the landscape's 40-byte description, eight bytes of layer weights among them (v0.2.64)");
+    Require(Desc(16,kVertex|kUV|kNormal|kTangent|kColors|kLandData)==kRedrawnLand,"the test's packing matches it");
     Require(seen.uvOffset==16&&seen.colorOffset==28,"the uv and the vertex colour's places in the game's 32-byte layout");
     Require(half.uvOffset==8&&half.colorOffset==20,"and in the 24-byte half layout");
     Require(full.uvOffset==16&&full.colorOffset==~0u,"no colour place where the vertex has none");
@@ -256,7 +260,7 @@ void CheckCapture(D3D_DRIVER_TYPE driver) {
     std::vector<CaptureMesh> meshes;
     meshes.push_back(fullQuad(1000,1000,1500,1500,100));meshes.back().rule=1;
     meshes.push_back(fullQuad(1200,1200,1400,1400,200));meshes.back().rule=7;
-    meshes.push_back(fullQuad(900,900,1600,1600,50));meshes.back().rule=255;
+    meshes.push_back(fullQuad(900,900,1600,1600,50));meshes.back().rule=254;
     {
         const auto layout=DecodeVertexDesc(Desc(8,kVertex|kUV|kNormal|kTangent|kColors));
         struct Vertex {std::uint16_t p[4];std::uint8_t rest[16];};static_assert(sizeof(Vertex)==24);
@@ -303,7 +307,7 @@ void CheckCapture(D3D_DRIVER_TYPE driver) {
     Require(tops.Top(3808,3808)>=30&&tops.Top(3808,3808)<=34,"the meshes of the second step are drawn too");
     {
         auto rule=[&](float x,float y){const auto s=tops.SurfaceAt(x,y);return s?static_cast<int>(s->rule):-1;};
-        Require(rule(1100,1100)==1&&rule(1300,1300)==7&&rule(950,950)==255&&rule(1050,1450)==1,"the winning surface's rule is read back: the highest, whatever the draw order");
+        Require(rule(1100,1100)==1&&rule(1300,1300)==7&&rule(950,950)==254&&rule(1050,1450)==1,"the winning surface's rule is read back: the highest, whatever the draw order");
         Require(rule(2000,2000)==0&&rule(2500,1400)==0&&rule(3808,3808)==0,"no rule where nothing was drawn or the mesh has none");
         const auto on=tops.HeightOn(1100,1100,1),off=tops.HeightOn(1100,1100,7),edge=tops.HeightOn(1001,1100,1);
         Require(on&&same(*on,100)&&!off&&!edge,"a rule's height between texel centres, none for another rule or across the mesh's edge");
@@ -344,6 +348,33 @@ void CheckCapture(D3D_DRIVER_TYPE driver) {
         while(capture.Busy()) {StateGuard guard(context.Get());capture.Step(context.Get());}
         Require(capture.TakeSharedSlice()<0&&same(at(readSlice(2),1300,1300),100),"a capture without a slice leaves the slices alone");
         own.clear();for(unsigned i=0;i<1000&&own.empty();++i) {context->Flush();capture.Collect(context.Get(),own);}
+        {
+            struct Vertex {float p[4];std::uint8_t rest[24];};static_assert(sizeof(Vertex)==40);
+            const auto layout=DecodeVertexDesc(kRedrawnLand);
+            auto slope=[](float x,float y){return 100+0.25f*x-0.125f*y;};
+            Vertex v[4]{};const float corners[4][2]{{0,0},{4096,0},{4096,4096},{0,4096}};
+            for(int i=0;i<4;++i) {v[i].p[0]=corners[i][0];v[i].p[1]=corners[i][1];v[i].p[2]=slope(corners[i][0],corners[i][1]);std::memset(v[i].rest,0xCD,24);}
+            CaptureMesh ground;ground.vertices=Buffer(device.Get(),v,sizeof(v),D3D11_BIND_VERTEX_BUFFER);ground.indices=quadIndices;
+            ground.stride=layout.stride;ground.halfPositions=!layout.fullPrecision;ground.indexCount=6;ground.rows=Rows(1,0,0,0,-base);ground.land=true;ground.rule=SceneTops::kLandRule;
+            std::vector<CaptureMesh> cell;cell.push_back(std::move(ground));
+            cell.push_back(fullQuad(1000,1000,1200,1200,1000));cell.back().rule=5;
+            cell.push_back(fullQuad(3000,3000,3200,3200,10));
+            capture.Begin(0,0,base,std::move(cell),1);
+            while(capture.Busy()) {StateGuard guard(context.Get());capture.Step(context.Get());}
+            Require(capture.TakeSharedSlice()==1,"the slice is written");const auto shared=readSlice(1);
+            Require(same(at(shared,1100,1100),1000)&&same(at(shared,3100,3100),10)&&at(shared,2000,2000)<-1e29f,"the shared slice holds the objects without the redrawn ground");
+            own.clear();for(unsigned i=0;i<1000&&own.empty();++i) {context->Flush();capture.Collect(context.Get(),own);}
+            Require(own.size()==1,"the tile with redrawn ground is read back");
+            SceneTops redrawn;redrawn.SetTile({0,0},std::move(own[0].tops),std::move(own[0].rules),0);
+            Require(redrawn.HasLand({0,0})&&redrawn.Top(2000,2000)==SceneTops::kEmpty&&redrawn.Top(3100,3100)==SceneTops::kEmpty&&same(redrawn.Top(1100,1100),1000)&&redrawn.SurfaceAt(1100,1100)->rule==5,"the tops hold what stands on the ground, not the ground nor what lies buried");
+            for(const float x:{3.0f,700.0f,2047.0f,3100.0f,4093.0f})for(const float y:{3.0f,900.0f,3100.0f,4093.0f}) {
+                const auto land=redrawn.LandAt(x,y);
+                Require(land&&!land->covered&&std::abs(land->height-slope(x,y))<0.05f&&std::abs(land->gx-0.25f)<0.01f&&std::abs(land->gy+0.125f)<0.01f,"the ground is read back where it was drawn, with its slope");
+            }
+            const auto under=redrawn.LandAt(1100,1100);
+            Require(under&&under->covered&&std::abs(under->height-slope(1100,1100))<16,"under the rock it is filled from round it");
+            own.clear();
+        }
         {
             constexpr unsigned kTexels=64;std::vector<std::uint32_t> image(kTexels*kTexels);
             for(unsigned y=0;y<kTexels;++y)for(unsigned x=0;x<kTexels;++x)image[y*kTexels+x]=x<kTexels/2?0x00FFFFFFu:0x99FFFFFFu;

@@ -17,6 +17,7 @@ struct CaptureMesh {
     std::array<float,12> rows{};
     std::uint8_t rule{};
     bool plant{};
+    bool land{};
     bool cutout{};
     Microsoft::WRL::ComPtr<ID3D11ShaderResourceView> texture;
     unsigned uvOffset{},colorOffset=~0u;float threshold{};

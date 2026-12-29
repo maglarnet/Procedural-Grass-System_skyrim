@@ -1,5 +1,6 @@
 // SPDX-License-Identifier: GPL-3.0-only
 #pragma once
+#include "EditedLand.h"
 #include <array>
 #include <cstddef>
 #include <compare>
@@ -109,6 +110,7 @@ public:
     std::vector<Vec3> TrimGenerated(Vec3 center,float range,unsigned budget,bool* incomplete=nullptr,const NearThinning* thinning=nullptr);
     std::vector<Vec3> ReclaimDistantGenerated(Vec3 center,float candidateDistance,float margin,unsigned budget);
     std::size_t RetainTerrainTiles(std::span<const SourceTile> sortedTiles);
+    std::size_t RemoveGenerated(std::span<const GroundBlocks> changed);
     Frame Build(const View& view) const;
     template<class F> void ForEachRoot(Vec3 center,float radius,F&& visit) const {
         for(const auto& [key,tile]:tiles_) {

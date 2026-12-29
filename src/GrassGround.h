@@ -48,6 +48,6 @@ struct CaptureCompare {
 struct CaptureAnswers {std::uint64_t clear{},objects{},unknown{},unknownMet{},overhang{},overhangMet{},checks{},checkMisses{};CaptureMiss lastMiss;};
 DensitySample SampleDensityGround(Vec3 position,std::uint64_t worldspace,float edgeWidth,const SceneTops* tops=nullptr,CaptureMode mode=CaptureMode::Off,unsigned* clearCount=nullptr,CaptureAnswers* answers=nullptr,CaptureCompare* compare=nullptr);
 struct GrassSurvey;
-DensitySample SampleMeshPlant(Vec3 position,std::uint64_t worldspace,const GrassSurvey& survey,float densityScale);
+DensitySample SampleMeshPlant(Vec3 position,std::uint64_t worldspace,const GrassSurvey& survey,float densityScale,const SceneTops* tops=nullptr);
 std::vector<SourceTile> LoadedTerrainTiles(Vec3 center,float range,std::uint64_t worldspace,const Limits& limits);
 }

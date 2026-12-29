@@ -85,7 +85,7 @@ void HeightCapture::Begin(int cellX,int cellY,float baseZ,std::vector<CaptureMes
     for(unsigned i=0;i<kStaging;++i)if(!staging_[i].reserved) {slot_=i;break;}
     auto& s=staging_[slot_];s.reserved=true;s.copied=false;s.cellX=cellX;s.cellY=cellY;s.baseZ=baseZ;
     meshes_=std::move(meshes);next_=0;started_=false;busy_=true;
-    shareAt_=static_cast<std::size_t>(std::stable_partition(meshes_.begin(),meshes_.end(),[](const CaptureMesh& m){return !m.plant&&!m.cutout;})-meshes_.begin());
+    shareAt_=static_cast<std::size_t>(std::stable_partition(meshes_.begin(),meshes_.end(),[](const CaptureMesh& m){return !m.plant&&!m.cutout&&!m.land;})-meshes_.begin());
     shareSlice_=sharedTexture_&&shareSlice>=0&&static_cast<unsigned>(shareSlice)<sharedSlices_?shareSlice:-1;shared_=false;
 }
 bool HeightCapture::CreateShared(ID3D11Device* device,unsigned slices,std::string& error) {
@@ -191,7 +191,7 @@ VertexLayout DecodeVertexDesc(std::uint64_t desc) {
     if(flags&UV2)size+=4;
     if(flags&Normal) {size+=4;if(flags&Tangent)size+=4;}
     if(flags&Colors)size+=4;
-    if(flags&LandData)size+=4;
+    if(flags&LandData)size+=8;
     if(flags&EyeData)size+=4;
     layout.expected=size;layout.valid=layout.stride==size;
     return layout;

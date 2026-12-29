@@ -69,6 +69,10 @@ public:
         pending_+=deferredCount_;deferredCount_=0;Wake();
     }
     unsigned Deferred() const {return deferredCount_;}
+    bool Decided(unsigned cell) const {
+        if(cell>=count_)return false;const auto ordinal=Ordinal(cell);const auto mask=std::uint64_t{1}<<(ordinal%64);
+        return !(bits_[ordinal/64]&mask)&&(deferred_.empty()||!(deferred_[ordinal/64]&mask));
+    }
 private:
     unsigned Modulo(std::uint64_t value) const {return powerOfTwo_?static_cast<unsigned>(value)&(count_-1):static_cast<unsigned>(value%count_);}
     unsigned Ordinal(unsigned cell) const {return Modulo(static_cast<std::uint64_t>(Modulo(static_cast<std::uint64_t>(cell)+count_-start_))*inverse_);}

@@ -156,6 +156,25 @@ std::size_t World::RetainTerrainTiles(std::span<const SourceTile> allowed) {
     }
     if(removed)++revision_;return removed;
 }
+std::size_t World::RemoveGenerated(std::span<const GroundBlocks> changed) {
+    std::size_t removed=0;
+    for(auto it=tiles_.begin();it!=tiles_.end();) {
+        auto& tile=it->second;const float x0=static_cast<float>(it->first.x)*limits_.tileSize,y0=static_cast<float>(it->first.y)*limits_.tileSize;
+        bool cleared=false;
+        for(const auto& blocks:changed) {
+            const float cellX=static_cast<float>(blocks.cellX)*GroundBlocks::kCell,cellY=static_cast<float>(blocks.cellY)*GroundBlocks::kCell;
+            if(x0>=cellX+GroundBlocks::kCell||y0>=cellY+GroundBlocks::kCell||x0+limits_.tileSize<=cellX||y0+limits_.tileSize<=cellY||blocks.changed.none())continue;
+            for(auto root=tile.roots.begin();root!=tile.roots.end();) {
+                const auto& value=root->second.value;
+                if(value.spawnTime<0||!blocks.Holds(value.position.x,value.position.y)) {++root;continue;}
+                FreeRoot(root->second.gpuIndex);root=tile.roots.erase(root);--roots_;++removed;cleared=true;
+            }
+        }
+        if(tile.roots.empty()&&cleared) {WriteTile(tile.gpuIndex,{});freeTiles_.push_back(tile.gpuIndex);it=tiles_.erase(it);}
+        else {if(cleared)WriteTile(tile.gpuIndex,Bounds(it->first,tile));++it;}
+    }
+    if(removed)++revision_;return removed;
+}
 std::vector<Vec3> World::TrimGenerated(Vec3 center,float range,unsigned budget,bool* incomplete,const NearThinning* thinning) {
     std::vector<Vec3> removed;
     if(incomplete)*incomplete=false;

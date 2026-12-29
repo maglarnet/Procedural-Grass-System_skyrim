@@ -56,7 +56,7 @@ public:
     std::vector<GrassRule> rules;
     std::vector<AreaSection> areas;
     std::vector<GrassRule> meshRules;
-    static constexpr std::size_t kMaxMeshRules=255;
+    static constexpr std::size_t kMaxMeshRules=254;
     std::vector<BlacklistEntry> meshBlacklist;
     std::vector<std::string> problems;
     GrassRules()=default;

@@ -17,6 +17,40 @@ struct PhaseTimer {
     ~PhaseTimer() {output+=Milliseconds(start);}
 };
 }
+namespace {
+struct Spot {unsigned seed{};float x{},y{};};
+Spot SpotOf(SourceTile owner,int x,int y,float spacing,float size,std::uint64_t worldspace) {
+    const auto seed=Hash(static_cast<unsigned>(x)^Hash(static_cast<unsigned>(y)+17)^Hash(static_cast<unsigned>(worldspace)));
+    auto jitter=[](unsigned value){return (static_cast<float>(Hash(value)>>8)/16777216.0f-0.5f)*0.8f;};
+    Spot spot{seed,(x+0.5f+jitter(seed))*spacing,(y+0.5f+jitter(seed+1))*spacing};
+    const float loX=owner.x*size,hiX=(owner.x+1)*size,loY=owner.y*size,hiY=(owner.y+1)*size;
+    spot.x=std::clamp(spot.x,std::nextafter(loX,hiX),std::nextafter(hiX,loX));
+    spot.y=std::clamp(spot.y,std::nextafter(loY,hiY),std::nextafter(hiY,loY));
+    return spot;
+}
+}
+Density::Regrown Density::Regrow(World& world,std::span<const GroundBlocks> changed) {
+    Regrown out;out.removed=world.RemoveGenerated(changed);
+    if(epoch_!=world.Epoch()||spacing_<=0)return out;
+    const float size=world.Configuration().tileSize;
+    for(const auto& blocks:changed)for(int by=0;by<GroundBlocks::kSide;++by)for(int bx=0;bx<GroundBlocks::kSide;++bx) {
+        if(!blocks.changed[static_cast<std::size_t>(by)*GroundBlocks::kSide+static_cast<std::size_t>(bx)])continue;
+        const float x0=static_cast<float>(blocks.cellX)*GroundBlocks::kCell+static_cast<float>(bx)*GroundBlocks::kUnits,y0=static_cast<float>(blocks.cellY)*GroundBlocks::kCell+static_cast<float>(by)*GroundBlocks::kUnits;
+        const int firstX=static_cast<int>(std::floor(x0/spacing_))-1,lastX=static_cast<int>(std::floor((x0+GroundBlocks::kUnits)/spacing_))+1;
+        const int firstY=static_cast<int>(std::floor(y0/spacing_))-1,lastY=static_cast<int>(std::floor((y0+GroundBlocks::kUnits)/spacing_))+1;
+        for(int y=firstY;y<=lastY;++y)for(int x=firstX;x<=lastX;++x) {
+            const SourceTile key{static_cast<int>(std::floor((x+0.5f)*spacing_/size)),static_cast<int>(std::floor((y+0.5f)*spacing_/size))};
+            const auto it=tiles_.find(key);if(it==tiles_.end())continue;auto& t=it->second;
+            const int dx=x-t.x,dy=y-t.y;if(dx<0||dy<0||dx>=t.width||dy>=t.height)continue;
+            const auto spot=SpotOf(key,x,y,spacing_,size,world.Worldspace());
+            const auto index=static_cast<unsigned>(dy*t.width+dx);
+            const int ownX=static_cast<int>(std::floor((spot.x-static_cast<float>(blocks.cellX)*GroundBlocks::kCell)/GroundBlocks::kUnits)),ownY=static_cast<int>(std::floor((spot.y-static_cast<float>(blocks.cellY)*GroundBlocks::kCell)/GroundBlocks::kUnits));
+            if(ownX!=bx||ownY!=by||!t.cells.Decided(index))continue;
+            t.cells.Reopen(index);++out.reopened;
+        }
+    }
+    return out;
+}
 void Density::SetAside(Tile& tile,Tile::AsideCell cell,float margin,Vec3 center) {
     const auto whole=static_cast<unsigned>(std::clamp(margin,0.0f,static_cast<float>(1u<<kAsideClasses)));
     const int k=whole?static_cast<int>(std::bit_width(whole))-1:0;
@@ -130,12 +164,8 @@ DensityStats Density::Update(World& world,std::span<const SourceTile> terrainTil
             PendingScan scan;const auto next=t->cells.Next(scan,interior?std::span<const std::uint64_t>{}:t->eligible);stats.scanned+=scan.candidates;stats.words+=scan.words;stats.skipped+=scan.skipped;
             if(!next)break;const unsigned index=*next;
             const int x=t->x+static_cast<int>(index%t->width),y=t->y+static_cast<int>(index/t->width);
-            const auto seed=Hash(static_cast<unsigned>(x)^Hash(static_cast<unsigned>(y)+17)^Hash(static_cast<unsigned>(world.Worldspace())));
-            auto jitter=[](unsigned value){return (static_cast<float>(Hash(value)>>8)/16777216.0f-0.5f)*0.8f;};
-            Vec3 p{(x+0.5f+jitter(seed))*s.spacing,(y+0.5f+jitter(seed+1))*s.spacing,center.z};
-            const float loX=t->owner.x*size,hiX=(t->owner.x+1)*size,loY=t->owner.y*size,hiY=(t->owner.y+1)*size;
-            p.x=std::clamp(p.x,std::nextafter(loX,hiX),std::nextafter(hiX,loX));
-            p.y=std::clamp(p.y,std::nextafter(loY,hiY),std::nextafter(hiY,loY));
+            const auto spot=SpotOf(t->owner,x,y,s.spacing,size,world.Worldspace());const auto seed=spot.seed;
+            Vec3 p{spot.x,spot.y,center.z};
             if(Distance(p,center)>s.range*s.range)continue;
             auto atCapacity=[&] {return world.RootCount()+accepted.size()>=maxRoots||world.RootCount()-world.NativeCount()+accepted.size()>=s.maxGenerated;};
             const float away=std::sqrt(Distance(p,center)),gain=std::max(4*s.spacing,size*0.5f);

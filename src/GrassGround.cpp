@@ -99,13 +99,18 @@ std::uint64_t GroundAreasAt(std::uint64_t worldspace,float x,float y) {return Ar
 bool MeshRulesActive() {return groundDensity&&!groundDensity->meshes.empty();}
 namespace {
 const SceneTops* groundTops=nullptr;
+struct Ground {float height{},gx{},gy{};bool edited{},covered{};};
+bool GroundAt(RE::TES& tes,const RE::NiPoint3& at,const SceneTops* tops,Ground& out) {
+    if(tops)if(const auto land=tops->LandAt(at.x,at.y);land&&std::isfinite(land->height)) {out={land->height,land->gx,land->gy,true,land->covered};return true;}
+    out={};return tes.GetLandHeight(at,out.height)&&std::isfinite(out.height);
+}
 }
 void UseSceneTops(const SceneTops* tops) {groundTops=tops;}
 bool GroundUnder(float x,float y,float z,float& height,bool* onMesh) {
     if(onMesh)*onMesh=false;
     auto* tes=RE::TES::GetSingleton();if(!tes)return false;
-    float land{};if(!tes->GetLandHeight(RE::NiPoint3{x,y,z},land)||!std::isfinite(land))return false;
-    height=land;
+    Ground ground;if(!GroundAt(*tes,RE::NiPoint3{x,y,z},groundTops,ground))return false;
+    const float land=ground.height;height=land;
     if(!groundTops)return true;
     const auto surface=groundTops->SurfaceAt(x,y);
     if(!surface||!surface->rule||!std::isfinite(surface->height))return true;
@@ -232,7 +237,8 @@ DensitySample SampleDensityGround(Vec3 position,std::uint64_t worldspace,float e
     RE::NiPoint3 at{position.x,position.y,position.z};auto* cell=tes->GetCell(at);
     if(!cell||cell->IsInteriorCell())return unavailable(DensityReason::NoTerrain);
     auto* space=cell->GetRuntimeData().worldSpace;if(!space||space->GetFormID()!=worldspace)return unavailable(DensityReason::NoTerrain);
-    float height{};if(!tes->GetLandHeight(at,height)||!std::isfinite(height))return unavailable(DensityReason::NoTerrain);
+    Ground ground;if(!GroundAt(*tes,at,tops,ground))return unavailable(DensityReason::NoTerrain);
+    float height=ground.height;
     auto* land=cell->GetRuntimeData().cellLand;const auto* coordinates=cell->GetCoordinates();
     if(!land||!land->loadedData||!coordinates)return unavailable(DensityReason::NoTerrain);
     const bool meshes=tops&&mode!=CaptureMode::Off&&MeshRulesActive()&&cell->IsAttached();
@@ -249,7 +255,7 @@ DensitySample SampleDensityGround(Vec3 position,std::uint64_t worldspace,float e
     if(grass.density<1&&SpotUnit(at.x,at.y)>=grass.density)return rejected(DensityReason::RuleDensity);
     at.z=height;
     float water{};if(cell->GetWaterHeight(at,water)&&std::isfinite(water)&&std::abs(water)<4000000&&water>height-2)return rejected(DensityReason::Water);
-    float gx{},gy{};LandGradient(land->loadedData->heights,at.x-coordinates->worldX,at.y-coordinates->worldY,gx,gy);
+    float gx=ground.gx,gy=ground.gy;if(!ground.edited)LandGradient(land->loadedData->heights,at.x-coordinates->worldX,at.y-coordinates->worldY,gx,gy);
     const float slopeLength=std::sqrt(1+gx*gx+gy*gy);
     if(1/slopeLength<0.70710678f)return rejected(DensityReason::Slope);
     const Vec3 landNormal{-gx/slopeLength,-gy/slopeLength,1/slopeLength};
@@ -257,7 +263,8 @@ DensitySample SampleDensityGround(Vec3 position,std::uint64_t worldspace,float e
     using Verdict=SceneTops::Verdict;
     const bool answering=tops&&mode==CaptureMode::Answer;
     float top=SceneTops::kEmpty;
-    const auto verdict=tops&&mode!=CaptureMode::Off?tops->Query(at.x,at.y,height,above,&top,answering):Verdict::Unknown;
+    auto verdict=tops&&mode!=CaptureMode::Off?tops->Query(at.x,at.y,height,above,&top,answering):Verdict::Unknown;
+    if(ground.covered&&verdict==Verdict::Clear)verdict=Verdict::Object;
     if(answering&&verdict==Verdict::Object) {
         if(answers)++answers->objects;
         auto result=rejected(DensityReason::Drawn);result.rayless=true;return result;
@@ -323,7 +330,8 @@ DensitySample SampleDensityGround(Vec3 position,std::uint64_t worldspace,float e
     };
     if(blocker)return after(rejected(DensityReason::Reference));
     if(!found&&!clear)return after(unavailable(DensityReason::NoCollision));
-    if(found&&std::abs(hit-height)>24)return after(rejected(DensityReason::HeightMismatch));
+    if(ground.edited) {if(found&&ground.covered)height=hit;}
+    else if(found&&std::abs(hit-height)>24)return after(rejected(DensityReason::HeightMismatch));
     const float cellX=coordinates->worldX,cellY=coordinates->worldY;
     const float edge=MaskEdgeFactor(at.x,at.y,kGrassEdgeShare,edgeWidth,[&](float x,float y)->std::optional<float>{
             if(x>=cellX&&x<cellX+4096&&y>=cellY&&y<cellY+4096)return GrassWeight(*land->loadedData,x-cellX,y-cellY,AreasAt(areaWorld,x,y));
@@ -338,14 +346,15 @@ DensitySample SampleDensityGround(Vec3 position,std::uint64_t worldspace,float e
     valid.normal=landNormal;
     return after(valid);
 }
-DensitySample SampleMeshPlant(Vec3 position,std::uint64_t worldspace,const GrassSurvey& survey,float densityScale) {
+DensitySample SampleMeshPlant(Vec3 position,std::uint64_t worldspace,const GrassSurvey& survey,float densityScale,const SceneTops* tops) {
     auto unavailable=[](DensityReason reason){return DensitySample{GroundStatus::Unavailable,0,reason};};
     auto rejected=[](DensityReason reason){return DensitySample{GroundStatus::Rejected,0,reason};};
     auto* tes=RE::TES::GetSingleton();if(!tes)return unavailable(DensityReason::NoTerrain);
     RE::NiPoint3 at{position.x,position.y,position.z};auto* cell=tes->GetCell(at);
     if(!cell||cell->IsInteriorCell())return unavailable(DensityReason::NoTerrain);
     auto* space=cell->GetRuntimeData().worldSpace;if(!space||space->GetFormID()!=worldspace)return unavailable(DensityReason::NoTerrain);
-    float height{};if(!tes->GetLandHeight(at,height)||!std::isfinite(height))return unavailable(DensityReason::NoTerrain);
+    Ground ground;if(!GroundAt(*tes,at,tops,ground))return unavailable(DensityReason::NoTerrain);
+    float height=ground.height;
     auto* land=cell->GetRuntimeData().cellLand;const auto* coordinates=cell->GetCoordinates();
     if(!land||!land->loadedData||!coordinates)return unavailable(DensityReason::NoTerrain);
     if(CityMeshesOnly(worldspace))return rejected(DensityReason::CityLand);
@@ -354,7 +363,7 @@ DensitySample SampleMeshPlant(Vec3 position,std::uint64_t worldspace,const Grass
     auto* texture=tes->GetLandTexture(at);if(!texture)return rejected(DensityReason::GrassMask);
     const auto list=survey.lists.find(texture);
     if(list==survey.lists.end()||list->second.empty())return rejected(DensityReason::GrassMask);
-    float gx{},gy{};LandGradient(land->loadedData->heights,at.x-coordinates->worldX,at.y-coordinates->worldY,gx,gy);
+    float gx=ground.gx,gy=ground.gy;if(!ground.edited)LandGradient(land->loadedData->heights,at.x-coordinates->worldX,at.y-coordinates->worldY,gx,gy);
     const float slopeLength=std::sqrt(1+gx*gx+gy*gy);
     const float degrees=std::acos(std::clamp(1/slopeLength,-1.0f,1.0f))*57.2957795f;
     constexpr std::uint32_t kMeshPlantSalt=0x510E527Fu;
@@ -379,7 +388,7 @@ DensitySample SampleMeshPlant(Vec3 position,std::uint64_t worldspace,const Grass
 GroundPatch SampleGroundPatch(const Root& root,float radius,std::uint64_t worldspace,const SceneTops* tops) {
     auto* tes=RE::TES::GetSingleton();if(!tes)return {};
     const RE::NiPoint3 anchor{root.position.x,root.position.y,root.position.z};
-    if(float land{};tops&&MeshRulesActive()&&tes->GetLandHeight(anchor,land)&&std::isfinite(land)&&std::abs(land-root.position.z)>4) {
+    if(Ground land;tops&&MeshRulesActive()&&GroundAt(*tes,anchor,tops,land)&&std::abs(land.height-root.position.z)>4) {
         const auto surface=tops->SurfaceAt(anchor.x,anchor.y);
         if(!surface)return {};
         if(!surface->rule)return {GroundStatus::Rejected};
@@ -405,7 +414,8 @@ GroundPatch SampleGroundPatch(const Root& root,float radius,std::uint64_t worlds
         if(!cell||cell->IsInteriorCell())return {};
         auto* space=cell->GetRuntimeData().worldSpace;
         if(!space||space->GetFormID()!=worldspace)return {};
-        float height{};if(!tes->GetLandHeight(at,height)||!std::isfinite(height))return {};
+        Ground ground;if(!GroundAt(*tes,at,tops,ground))return {};
+        const float height=ground.height;
         if(i==0&&std::abs(height-root.position.z)>4)return {GroundStatus::Rejected};
         auto* sampleTexture=tes->GetLandTexture(at);if(!sampleTexture)return {};
         if(sampleTexture!=texture)return {GroundStatus::Rejected};

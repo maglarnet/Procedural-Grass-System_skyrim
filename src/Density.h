@@ -29,6 +29,8 @@ inline float CatchUpReach(const DensitySettings& s) {return s.thinning.Active()?
 class Density {
 public:
     DensityStats Update(World& world,std::span<const SourceTile> terrainTiles,Vec3 center,float time,const DensitySettings& settings,const DensitySampler& sampler);
+    struct Regrown {std::size_t removed{},reopened{};};
+    Regrown Regrow(World& world,std::span<const GroundBlocks> changed);
 private:
     struct Tile {SourceTile owner;int x{},y{},width{},height{};float retry{};PendingCells cells;
         Vec3 maskCenter{};float maskRange=-1;int maskRow{};std::vector<std::uint64_t> eligible;

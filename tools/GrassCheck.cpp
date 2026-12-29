@@ -151,7 +151,7 @@ void CheckRules() {
     {
         std::string many="[NMN_MeshRules]\n";for(unsigned i=0;i<300;++i)many+="t"+std::to_string(i)+" = 1\n";
         const GrassRules capped(many);
-        Require(capped.meshRules.size()==GrassRules::kMaxMeshRules&&capped.problems.size()==300-GrassRules::kMaxMeshRules,"at most 255 mesh rules, the rest reported");
+        Require(capped.meshRules.size()==GrassRules::kMaxMeshRules&&capped.problems.size()==300-GrassRules::kMaxMeshRules,"at most 254 mesh rules, the rest reported");
     }
     {
         const GrassRules tuned("[NMN_GrassRules]\nNMN_GrassUnderPlants=0\n[NMN_MeshRules]\nNMN_MeshEdgeFalloffUnits=16\n");

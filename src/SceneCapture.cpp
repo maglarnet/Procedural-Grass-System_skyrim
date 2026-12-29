@@ -83,6 +83,33 @@ bool Reaches(const RE::NiBound& bound,const Walk& w) {
     const float dx=bound.center.x-std::clamp(bound.center.x,w.minX,w.maxX),dy=bound.center.y-std::clamp(bound.center.y,w.minY,w.maxY);
     return dx*dx+dy*dy<=bound.radius*bound.radius;
 }
+bool BuffersOf(RE::BSGeometry& geometry,Walk& w,CaptureMesh& mesh,VertexLayout& layout) {
+    auto& data=geometry.GetGeometryRuntimeData();
+    auto* renderer=data.rendererData;
+    if(!renderer||!renderer->vertexBuffer||!renderer->indexBuffer) {++w.stats->noBuffers;return false;}
+    auto desc=data.vertexDesc;
+    if(!desc.HasFlag(RE::BSGraphics::Vertex::VF_VERTEX)||desc.HasFlag(RE::BSGraphics::Vertex::VF_SKINNED)) {++w.stats->skinned;return false;}
+    auto* shape=geometry.AsTriShape();if(!shape) {++w.stats->otherShapes;return false;}
+    const unsigned triangles=shape->GetTrishapeRuntimeData().triangleCount;
+    std::uint64_t raw{};std::memcpy(&raw,&desc,sizeof(raw));
+    layout=DecodeVertexDesc(raw);
+    if(!layout.valid) {
+        if(!w.stats->badLayouts++)w.stats->badLayoutExample=std::format("{:016X} (size field {} bytes, flags give {})",raw,layout.stride,layout.expected);
+        return false;
+    }
+    if(!triangles) {++w.stats->noBuffers;return false;}
+    mesh.vertices=reinterpret_cast<ID3D11Buffer*>(renderer->vertexBuffer);mesh.indices=reinterpret_cast<ID3D11Buffer*>(renderer->indexBuffer);
+    mesh.stride=layout.stride;mesh.positionOffset=0;mesh.indexCount=triangles*3;mesh.halfPositions=!layout.fullPrecision;
+    return true;
+}
+void PlaceOf(const RE::BSGeometry& geometry,const Walk& w,CaptureMesh& mesh) {
+    const auto& t=geometry.world;const float s=t.scale;
+    const float origin[3]{w.originX,w.originY,w.baseZ};const float translate[3]{t.translate.x,t.translate.y,t.translate.z};
+    for(int r=0;r<3;++r) {
+        mesh.rows[r*4+0]=t.rotate.entry[r][0]*s;mesh.rows[r*4+1]=t.rotate.entry[r][1]*s;mesh.rows[r*4+2]=t.rotate.entry[r][2]*s;
+        mesh.rows[r*4+3]=translate[r]-origin[r];
+    }
+}
 void AddMesh(RE::BSGeometry& geometry,RE::TESObjectREFR* owner,Walk& w,Snow snow) {
     using Type=RE::BSGeometry::Type;
     const auto type=geometry.GetType();
@@ -112,23 +139,9 @@ void AddMesh(RE::BSGeometry& geometry,RE::TESObjectREFR* owner,Walk& w,Snow snow
     }
     if(rule&&MeshBlacklistSet()&&Blacklisted(owner,w)) {rule=0;++w.stats->blacklisted;}
     if(tested&&!rule) {++w.stats->cards;return;}
-    auto* renderer=data.rendererData;
-    if(!renderer||!renderer->vertexBuffer||!renderer->indexBuffer) {++w.stats->noBuffers;return;}
-    auto desc=data.vertexDesc;
-    if(!desc.HasFlag(RE::BSGraphics::Vertex::VF_VERTEX)||desc.HasFlag(RE::BSGraphics::Vertex::VF_SKINNED)) {++w.stats->skinned;return;}
-    auto* shape=geometry.AsTriShape();if(!shape) {++w.stats->otherShapes;return;}
-    const unsigned triangles=shape->GetTrishapeRuntimeData().triangleCount;
-    std::uint64_t raw{};std::memcpy(&raw,&desc,sizeof(raw));
-    const auto layout=DecodeVertexDesc(raw);
-    if(!layout.valid) {
-        if(!w.stats->badLayouts++)w.stats->badLayoutExample=std::format("{:016X} (size field {} bytes, flags give {})",raw,layout.stride,layout.expected);
-        return;
-    }
-    if(!triangles) {++w.stats->noBuffers;return;}
-    CaptureMesh mesh;
-    mesh.vertices=reinterpret_cast<ID3D11Buffer*>(renderer->vertexBuffer);mesh.indices=reinterpret_cast<ID3D11Buffer*>(renderer->indexBuffer);
-    mesh.stride=layout.stride;mesh.positionOffset=0;mesh.indexCount=triangles*3;
-    mesh.halfPositions=!layout.fullPrecision;mesh.plant=plant;mesh.rule=rule;
+    CaptureMesh mesh;VertexLayout layout;
+    if(!BuffersOf(geometry,w,mesh,layout))return;
+    mesh.plant=plant;mesh.rule=rule;
     if(tested) {
         if(!CutoutOf(mesh,*lighting,*alpha,layout,lighting->flags.any(Flag::kVertexAlpha))) {++w.stats->cutoutsWaiting;return;}
         ++w.stats->cutouts;
@@ -138,13 +151,66 @@ void AddMesh(RE::BSGeometry& geometry,RE::TESObjectREFR* owner,Walk& w,Snow snow
     if(multipass)++w.stats->multipass;
     if(under)++w.stats->seasonsSnow;
     if(mesh.rule)++w.stats->ruled;
-    const auto& t=geometry.world;const float s=t.scale;
-    const float origin[3]{w.originX,w.originY,w.baseZ};const float translate[3]{t.translate.x,t.translate.y,t.translate.z};
-    for(int r=0;r<3;++r) {
-        mesh.rows[r*4+0]=t.rotate.entry[r][0]*s;mesh.rows[r*4+1]=t.rotate.entry[r][1]*s;mesh.rows[r*4+2]=t.rotate.entry[r][2]*s;
-        mesh.rows[r*4+3]=translate[r]-origin[r];
-    }
+    PlaceOf(geometry,w,mesh);
     w.out->push_back(std::move(mesh));++*w.found;
+}
+bool Hidden(const RE::NiAVObject& object) {return object.GetFlags().any(RE::NiAVObject::Flag::kHidden);}
+RE::BSGeometry* LandShape(RE::NiAVObject* object) {
+    auto* geometry=object&&!Hidden(*object)?object->AsGeometry():nullptr;
+    if(!geometry||geometry->GetType()!=RE::BSGeometry::Type::kTriShape)return nullptr;
+    auto* lighting=netimmerse_cast<RE::BSLightingShaderProperty*>(geometry->GetGeometryRuntimeData().shaderProperty.get());
+    const auto* material=lighting?lighting->GetBaseMaterial():nullptr;if(!material)return nullptr;
+    const auto feature=material->GetFeature();
+    return feature==RE::BSShaderMaterial::Feature::kMultiTexLand||feature==RE::BSShaderMaterial::Feature::kMultiTexLandLODBlend?geometry:nullptr;
+}
+std::vector<RE::BSGeometry*> RedrawnLand(RE::TESObjectCELL& cell,bool* bare=nullptr) {
+    if(bare)*bare=false;
+    std::vector<RE::BSGeometry*> shapes;
+    const auto& data=cell.GetRuntimeData();
+    auto* root=data.loadedData?data.loadedData->cell3D.get():nullptr;
+    const auto* land=data.cellLand?data.cellLand->loadedData:nullptr;
+    if(!root||!land)return shapes;
+    unsigned hidden=0;
+    for(auto* quad:land->mesh) {
+        if(!quad)continue;
+        const bool whole=Hidden(*quad);
+        for(auto& child:quad->GetChildren())if(child&&child->AsGeometry()) {if(!whole&&!Hidden(*child))return shapes;++hidden;}
+    }
+    if(!hidden)return shapes;
+    constexpr unsigned kFew=8;
+    for(auto& child:root->GetChildren()) {
+        if(!child||Hidden(*child)||child->GetUserData())continue;
+        if(auto* shape=LandShape(child.get())) {shapes.push_back(shape);continue;}
+        auto* node=child->AsNode();if(!node||node->GetChildren().size()>kFew)continue;
+        for(auto& inner:node->GetChildren())if(auto* shape=LandShape(inner.get()))shapes.push_back(shape);
+    }
+    if(bare)*bare=shapes.empty();
+    return shapes;
+}
+std::uint64_t SignatureOf(const std::vector<RE::BSGeometry*>& shapes) {
+    if(shapes.empty())return 0;
+    std::uint64_t hash=0xCBF29CE484222325ull;
+    auto mix=[&](std::uint64_t value) {hash=(hash^value)*0x100000001B3ull;hash^=hash>>29;};
+    for(auto* shape:shapes) {
+        const auto* renderer=shape->GetGeometryRuntimeData().rendererData;
+        mix(reinterpret_cast<std::uint64_t>(shape));mix(renderer?reinterpret_cast<std::uint64_t>(renderer->vertexBuffer):0);
+        if(auto* triangles=shape->AsTriShape())mix(triangles->GetTrishapeRuntimeData().triangleCount);
+    }
+    return hash?hash:1;
+}
+void AddLand(RE::BSGeometry& geometry,Walk& w) {
+    CaptureMesh mesh;VertexLayout layout;
+    if(!BuffersOf(geometry,w,mesh,layout))return;
+    mesh.land=true;mesh.rule=SceneTops::kLandRule;PlaceOf(geometry,w,mesh);
+    w.out->push_back(std::move(mesh));++w.stats->land;
+}
+LandRecord RecordOf(RE::TESObjectCELL& cell) {
+    LandRecord record;const auto* land=cell.GetRuntimeData().cellLand;const auto* loaded=land?land->loadedData:nullptr;
+    if(!loaded)return record;
+    std::memcpy(&record.base,&loaded->unk49C0,sizeof(record.base));
+    if(!std::isfinite(record.base)) {record.base=0;return record;}
+    record.heights.assign(&loaded->heights[0][0],&loaded->heights[0][0]+4*289);
+    return record;
 }
 bool SnowShaded(RE::NiAVObject* object) {
     static const RE::BSFixedString key{"SOS_SNOW_SHADER"};
@@ -196,6 +262,13 @@ void WalkNode(RE::NiAVObject* object,RE::TESObjectREFR* owner,Walk& w,unsigned d
     AddMesh(*geometry,owner,w,snow);
 }
 }
+std::vector<SceneTops::CellKey> SceneCapture::RedrawnCells() const {
+    std::vector<SceneTops::CellKey> out;for(const auto& [key,state]:cells_)if(state.watched)out.push_back(key);
+    return out;
+}
+unsigned SceneCapture::BareCells() const {
+    return static_cast<unsigned>(std::count_if(cells_.begin(),cells_.end(),[](const auto& entry){return entry.second.bare;}));
+}
 unsigned SceneCapture::TexturesRuled() const {
     return static_cast<unsigned>(std::count_if(textures_.begin(),textures_.end(),[](const auto& entry){return entry.second.rule!=0;}));
 }
@@ -229,12 +302,13 @@ void SceneCapture::Update(ID3D11Device* device,ID3D11DeviceContext* context,floa
     }
     playerCellX_=static_cast<int>(std::floor(centerX/SceneTops::kCell));playerCellY_=static_cast<int>(std::floor(centerY/SceneTops::kCell));
     ++frames_;
+    std::vector<SceneTops::CellKey> arrivedKeys;
     {
         const auto started=std::chrono::steady_clock::now();
         std::vector<CaptureResult> arrived;gpu_.Collect(context,arrived);
         for(auto& result:arrived) {
             const SceneTops::CellKey key{result.cellX,result.cellY};
-            ++stats_.readbacks;
+            ++stats_.readbacks;arrivedKeys.push_back(key);
             const auto it=cells_.find(key);
             if(it!=cells_.end()&&!it->second.tiled) {
                 it->second.tiled=true;
@@ -263,6 +337,34 @@ void SceneCapture::Update(ID3D11Device* device,ID3D11DeviceContext* context,floa
     for(auto it=cells_.begin();it!=cells_.end();)if(std::find(keys.begin(),keys.end(),it->first)==keys.end())it=cells_.erase(it);else ++it;
     for(const auto& key:keys)if(const auto [it,added]=cells_.try_emplace(key,CellState{time+kFirstSeconds});added) {it->second.seen=time;it->second.seenDistance=CellDistance(key,centerX,centerY);}
     tops.Retain(keys);
+    for(auto& [key,cell]:loaded) {
+        auto& state=cells_[key];if(state.record.Empty()&&state.planted.empty())state.record=RecordOf(*cell);
+        if(std::find(arrivedKeys.begin(),arrivedKeys.end(),key)==arrivedKeys.end())continue;
+        std::vector<bool> covered;auto now=tops.LandSamples(key,&covered);
+        if(now.empty()&&state.planted.empty())continue;
+        auto own=RecordOf(*cell);GroundBlocks blocks;
+        if(now.empty()) {
+            blocks=CompareGround(key.x,key.y,state.planted,own.Samples(),kLandFromRecord);
+            state.planted.clear();state.record=std::move(own);
+        } else if(state.planted.empty()) {
+            blocks=CompareGround(key.x,key.y,state.record.Samples(),now,kLandFromRecord,&covered);
+            blocks.changed|=CompareGround(key.x,key.y,own.Samples(),now,kLandFromRecord,&covered).changed;
+            state.planted=std::move(now);
+        } else {
+            blocks=CompareGround(key.x,key.y,state.planted,now,kLandFromLand,&covered);
+            TakeGround(blocks,now,state.planted);
+        }
+        if(blocks.changed.any())changed_.push_back(blocks);
+    }
+    for(std::size_t i=0;i<std::min<std::size_t>(2,loaded.size());++i) {
+        const auto& [key,cell]=loaded[watch_++%loaded.size()];auto& state=cells_[key];
+        const auto signature=followLand_?SignatureOf(RedrawnLand(*cell,&state.bare)):0;
+        if(signature==state.watched)continue;
+        state.watched=signature;
+        if(signature==state.redrawn) {state.redrawnSince=state.redrawnDue=-1;continue;}
+        if(state.redrawnSince<0)state.redrawnSince=time;
+        state.redrawnDue=std::min(time+kLandRests,state.redrawnSince+kLandLongest);
+    }
     if(share_&&!gpu_.SharedTexture()&&!shareFailed_) {
         if(gpu_.CreateShared(device,kSharedSlices,shareError_)) {for(auto& [key,state]:cells_)if(state.settled)state.due=std::min(state.due,time);}
         else shareFailed_=true;
@@ -276,7 +378,7 @@ void SceneCapture::Update(ID3D11Device* device,ID3D11DeviceContext* context,floa
     if(!gpu_.Busy()&&gpu_.CanBegin()) {
         const SceneTops::CellKey* pick=nullptr;float best=0;
         for(const auto& [key,cell]:loaded) {
-            const auto& state=cells_[key];if(state.due>time)continue;
+            const auto& state=cells_[key];if(state.due>time&&!(state.redrawnDue>=0&&state.redrawnDue<=time))continue;
             const float dx=(static_cast<float>(key.x)+0.5f)*SceneTops::kCell-centerX,dy=(static_cast<float>(key.y)+0.5f)*SceneTops::kCell-centerY;
             const float d=dx*dx+dy*dy;
             if(!pick||d<best) {pick=&key;best=d;}
@@ -289,7 +391,7 @@ void SceneCapture::Update(ID3D11Device* device,ID3D11DeviceContext* context,floa
             const float x0=static_cast<float>(key.x)*SceneTops::kCell,y0=static_cast<float>(key.y)*SceneTops::kCell,margin=2*SceneTops::kTexel;
             SceneCaptureStats walkStats=stats_;
             walkStats.fromObjectRoot=walkStats.fromCells=walkStats.cards=walkStats.unlit=walkStats.skinned=walkStats.otherShapes=walkStats.noBuffers=walkStats.decals=walkStats.unowned=walkStats.actors=walkStats.hidden=0;
-            walkStats.visited=walkStats.pruned=walkStats.halfMeshes=walkStats.badLayouts=walkStats.ruled=walkStats.plants=walkStats.multipass=walkStats.seasonsSnow=walkStats.cutouts=walkStats.cutoutsWaiting=walkStats.blacklisted=0;
+            walkStats.visited=walkStats.pruned=walkStats.halfMeshes=walkStats.badLayouts=walkStats.ruled=walkStats.plants=walkStats.multipass=walkStats.seasonsSnow=walkStats.cutouts=walkStats.cutoutsWaiting=walkStats.blacklisted=walkStats.land=0;
             Walk w{x0-margin,y0-margin,x0+SceneTops::kCell+margin,y0+SceneTops::kCell+margin,x0,y0,centerZ,&meshes,&seen,&walkStats,&walkStats.fromObjectRoot,&cellRoots};
             if(MeshTexturesWanted()) {w.textures=&textures_;w.seasonsSnow=SeasonsSnowsHere();}
             auto* objRoot=[]()->RE::NiNode* {auto* tes=RE::TES::GetSingleton();return tes?tes->objRoot:nullptr;}();
@@ -306,6 +408,12 @@ void SceneCapture::Update(ID3D11Device* device,ID3D11DeviceContext* context,floa
             const auto found=static_cast<unsigned>(meshes.size());
             state.settled=state.settled||(state.captures>0&&found==state.lastMeshes);
             state.lastMeshes=found;
+            {
+                const auto own=std::find_if(loaded.begin(),loaded.end(),[&](const auto& entry){return entry.first==key;});
+                const auto shapes=followLand_&&own!=loaded.end()?RedrawnLand(*own->second):std::vector<RE::BSGeometry*>{};
+                w.stats=&stats_;for(auto* shape:shapes)AddLand(*shape,w);
+                state.redrawn=state.watched=SignatureOf(shapes);state.redrawnSince=state.redrawnDue=-1;
+            }
             int slice=-1;
             if(gpu_.SharedTexture()&&state.settled&&std::abs(key.x-playerCellX_)<=kSharedHalf&&std::abs(key.y-playerCellY_)<=kSharedHalf) {
                 if(const auto held=sliceOf_.find(key);held!=sliceOf_.end())slice=held->second;

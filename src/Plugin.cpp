@@ -127,6 +127,7 @@ std::array<std::uint64_t,static_cast<unsigned>(DensityReason::Count)> densityRea
 std::uint64_t densityAttempts{},densityAccepted{},densityEdgeFaded{},densityRejected{},densityUnavailable{},densityRetired{},densityReclaimed{},densityRetireLimitHits{},densityTrimScanLimitHits{};
 std::uint64_t densityScanned{},densityDeferred{},densityRecalled{},densityRechecked{},densityRetried{};unsigned densityRetrying{};
 std::uint64_t densityRays{},densityRayless{};
+bool followEditedLand=true;struct EditedLandWindow {std::size_t cells{},blocks{},removed{},reopened{};double worstMs{};};EditedLandWindow editedLand;unsigned bareCellsLogged{};
 int sceneCaptureMode=1;SceneTops sceneTops;SceneCapture sceneCapture;CaptureCompare captureCompare;CaptureAnswers captureAnswers;unsigned captureClear{};bool captureErrorLogged{};
 int farObjectsMode=1;FarObjects farObjects;bool farObjectsErrorLogged{};
 bool contactEnabled=true;Contact::Settings contactSettings;ContactGather contactGather;ContactGpu contactGpu;Contact::Snapshot contactPending;
@@ -631,6 +632,7 @@ void ReadSettings(const SettingsFiles& files) {
     motionVectors=boolean("NMN_MotionVectors",true);
     farGrass=boolean("NMN_FarGrass",true);
     sceneCaptureMode=number("NMN_SceneCapture",1,0,2);
+    followEditedLand=boolean("NMN_FollowEditedLand",true);
     farObjectsMode=number("NMN_FarObjects",1,0,2);
     farGroundMode=number("NMN_FarGround",1,0,2);
     farGroundBreakup=scalar("NMN_FarGroundBreakup",0.5f,0,1);
@@ -785,6 +787,7 @@ void LogSettings(const char* event) {
     SKSE::log::info("NMN mask-edge falloff: width {} units, minimum scale {}, stable clump-size variation {}",densitySettings.edgeWidth,densitySettings.edgeMinScale,limits.edgeVariation);
     SKSE::log::info("NMN ground probes: height and slope from the drawn landscape; collision ray {}",sceneCaptureMode==1?"only where the scene capture cannot answer (its cell not captured or settled yet, or a surface over 128 units up), and at every 32nd spot it calls clear, to check it":sceneCaptureMode==2?"at every spot, compared with the scene capture (NMN_SceneCapture=2)":"at every spot (NMN_SceneCapture=0)");
     SKSE::log::info("NMN scene capture: {}",sceneCaptureMode?fmt::format("the loaded cells' solid meshes drawn from above into 512 x 512 height tiles (8 units a texel), one cell at a time, read back {}",sceneCaptureMode==1?"to answer the probes once two captures of a cell agree":"and compared with every probe's ray"):std::string{"off (NMN_SceneCapture=0)"});
+    SKSE::log::info("NMN edited ground: {}",!sceneCaptureMode?"not followed (it needs NMN_SceneCapture)":followEditedLand?"a cell whose landscape another mod redraws (SkyBuild) grows its grass on the ground drawn there, and again where that changes (NMN_FollowEditedLand=1)":"not followed (NMN_FollowEditedLand=0)");
     if(sceneCaptureMode)SKSE::log::info("NMN shared tiles: handed to a reader of the grass view v3 (NMN_Particles) once one asks: the settled tiles of the 5 x 5 cells round the player, trees and flora left out, 25 slices (25 MiB)");
     SKSE::log::info("NMN contact: {}",contactEnabled?fmt::format("the living, corpses and dropped items press the near grass within {:.0f} units of the player through a field of {:.0f}-unit cells (NMN_DynamicGrass's); pressed grass folds at its root and stands back up at {:.0f} units a second, swaying; trampled grass stands back up to {:.0f}% of its height for most of {:.0f} s (up to four times as long after {:.0f} s held down); splay {:.0f} units at the tip; footprints {:.2f} x a shape's radius, {:.0f} to {:.0f} units",
         Contact::LayoutFor(contactSettings.range,contactSettings.cellSize).Reach(),contactSettings.cellSize,contactSettings.recovery,contactSettings.trailHeight*100,contactSettings.trailSeconds,contactSettings.fatigueSeconds,contactSettings.splay,contactSettings.widthScale,contactSettings.minFootprint,contactSettings.footprintCap):std::string{"off (NMN_Contact=0)"});
@@ -1264,7 +1267,7 @@ void BuildGroundTable(const std::string& text) {
         meshTable.push_back({name,ground.density,ground.mix,false,ground.areas});++meshRulesFollowed;
         meshRuleNames.push_back(fmt::format("as the ground '{}'",ground.editorId.empty()?name:ground.editorId));meshRuleDensity.push_back(ground.density);
     }
-    if(followDropped)SKSE::log::warn("NMN mesh rules: {} landscape textures not followed onto meshes (255 mesh rules at most, written ones first)",followDropped);
+    if(followDropped)SKSE::log::warn("NMN mesh rules: {} landscape textures not followed onto meshes (254 mesh rules at most, written ones first)",followDropped);
     std::size_t snowRules=0,snowDropped=0;
     if(seasonsOn)for(const auto& [name,ground]:snowFollowed) {
         if(meshTable.size()>=GrassRules::kMaxMeshRules) {++snowDropped;continue;}
@@ -1284,7 +1287,7 @@ void BuildGroundTable(const std::string& text) {
     if(seasonsOn)SKSE::log::info("NMN seasons: meshes follow Seasons of Skyrim too: a texture set it swaps gives its season's texture, and a mesh under its snow grows grass only as its "
         "ground's season variant does ({} followed grounds shown as one that grows{}). Under its snow: an object tagged SOS_SNOW_SHADER (its single pass) or whose base holds one of "
         "SnowOverSkyrim.esp's directional materials ({}); and {}",
-        snowRules,snowDropped?fmt::format("; {} left out, 255 mesh rules at most",snowDropped):std::string{},snowMaterialNames.empty()?std::string{"none found"}:snowMaterialNames,
+        snowRules,snowDropped?fmt::format("; {} left out, 254 mesh rules at most",snowDropped):std::string{},snowMaterialNames.empty()?std::string{"none found"}:snowMaterialNames,
         table->seasonsWinter?fmt::format("in winter, {}, the shapes that show snow (multipass, projected) on a static it snows "
             "(no snow, sky or tree LOD object, no snow or ice material of its own, a model off its skipped paths)",
             table->seasonsSnowWorlds.empty()?std::string{"in every worldspace"}:fmt::format("in the {} worldspaces its [Winter] section lists",table->seasonsSnowWorlds.size())):
@@ -1637,10 +1640,17 @@ void Update() {
             terrainDomain=LoadedTerrainTiles(center,densitySettings.range,scene,limits);nextTerrainRefresh=simulationTime+0.5f;
             densityDomainLastMs=std::chrono::duration<double,std::milli>(std::chrono::steady_clock::now()-domainStart).count();
         }
+        if(const auto moved=sceneCapture.TakeChanged();!moved.empty()) {
+            const auto regrowStart=std::chrono::steady_clock::now();
+            for(const auto& blocks:moved)editedLand.blocks+=blocks.changed.count();
+            editedLand.cells+=moved.size();
+            for(const auto& regrown:{density.Regrow(world,moved),meshDensity.Regrow(meshWorld,moved)}) {editedLand.removed+=regrown.removed;editedLand.reopened+=regrown.reopened;}
+            editedLand.worstMs=std::max(editedLand.worstMs,std::chrono::duration<double,std::milli>(std::chrono::steady_clock::now()-regrowStart).count());
+        }
         const auto mode=sceneCaptureMode==1?CaptureMode::Answer:sceneCaptureMode==2?CaptureMode::Compare:CaptureMode::Off;
         if(meshPlantsOn&&!grassSurvey.types.empty()) {
             const auto meshStats=meshDensity.Update(meshWorld,terrainDomain,center,simulationTime,meshSettings,[&](Vec3 p){
-                auto sample=SampleMeshPlant(p,scene,grassSurvey,meshPlantShare);
+                auto sample=SampleMeshPlant(p,scene,grassSurvey,meshPlantShare,&sceneTops);
                 if(sample.status==GroundStatus::Valid&&sample.species<meshWanted.size())meshWanted[sample.species]=1;
                 return sample;
             });
@@ -1870,6 +1880,13 @@ void Update() {
             const auto& c=sceneCapture.Stats();
             SKSE::log::info("NMN scene capture: {} tiles held ({} settled), {} loaded terrain tiles; {} captures, {} tiles read back, {} meshes drawn; last cell {},{}: {} meshes ({} under the object root outside the cells' nodes, {} under the nearby cells' own nodes) in {} frames, {} of them half precision, {} objects visited, {} objects' 3D outside the cell; left out by the last walk: plant cards and other cut-out or blended meshes {}, unlit {}, skinned {}, other shapes {}, without buffers {}, decals {}, owned by no object {}, actors {}, hidden {}, vertex size not matching its flags {}{}; walk {:.3f} ms (worst {:.3f}), draw step {:.3f} ms (worst {:.3f}), readback {:.3f} ms (worst {:.3f}, Map worst {:.3f}, copy out of mapped memory worst {:.3f}, texels to heights worst {:.3f}, {} over 2 ms)",
                 sceneTops.Tiles(),sceneTops.SettledTiles(),terrainDomain.size(),c.captures,c.readbacks,c.meshesDrawn,c.lastX,c.lastY,c.lastMeshes,c.fromObjectRoot,c.fromCells,c.lastFrames,c.halfMeshes,c.visited,c.pruned,c.cards,c.unlit,c.skinned,c.otherShapes,c.noBuffers,c.decals,c.unowned,c.actors,c.hidden,c.badLayouts,c.badLayoutExample.empty()?std::string{}:" (first: "+c.badLayoutExample+")",c.walkMs,c.worstWalkMs,c.stepMs,c.worstStepMs,c.collectMs,c.worstCollectMs,c.worstMapMs,c.worstReadMs,c.worstConvertMs,c.slowReadbacks);
+        }
+        if(const auto redrawn=sceneCaptureMode?sceneCapture.RedrawnCells():std::vector<SceneTops::CellKey>{};!redrawn.empty()||editedLand.blocks||(sceneCaptureMode&&sceneCapture.BareCells()!=bareCellsLogged)) {
+            bareCellsLogged=sceneCapture.BareCells();
+            std::string which;for(std::size_t i=0;i<redrawn.size()&&i<9;++i)which+=fmt::format("{}{},{}",i?"; ":"",redrawn[i].x,redrawn[i].y);
+            SKSE::log::info("NMN edited ground: {} loaded cells' landscape redrawn by another mod{}{}, {} of their tiles read back; {} more hidden with nothing found in their place; shapes of redrawn ground in the last walk {}; since the last line {} blocks of 128 units changed in {} tiles, {} roots taken up, {} spots asked again (worst {:.3f} ms)",
+                redrawn.size(),which.empty()?"":" at ",which,sceneTops.LandTiles(),bareCellsLogged,sceneCapture.Stats().land,editedLand.blocks,editedLand.cells,editedLand.removed,editedLand.reopened,editedLand.worstMs);
+            editedLand={};
         }
         if(sceneCaptureMode&&!sceneCapture.ShareError().empty()&&!shareErrorLogged) {SKSE::log::warn("NMN shared tiles: {}; NMN_Particles draws its own",sceneCapture.ShareError());shareErrorLogged=true;}
         if(sceneCaptureMode&&sceneCapture.Shared().view) {
@@ -2245,6 +2262,7 @@ void Render() {
     if(stepCapture&&enabled&&sceneCaptureMode&&!sceneCapture.Failed()) {
         StateGuard guard(context);std::string captureError;
         sceneCapture.Share(tilesWanted.load(std::memory_order_relaxed));
+        sceneCapture.FollowLand(followEditedLand);
         sceneCapture.Update(device,context,simulationTime,center.x,center.y,center.z,scene,sceneTops,captureError);
         if(!captureError.empty()&&!captureErrorLogged) {SKSE::log::error("NMN scene capture disabled: {}",captureError);captureErrorLogged=true;}
         {std::lock_guard lock(grassViewLock);FillTiles(grassView);}

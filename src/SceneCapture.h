@@ -4,6 +4,7 @@
 #include "SceneTops.h"
 #include <map>
 #include <string>
+#include <utility>
 namespace NMN::Grass {
 struct SceneCaptureStats {
     unsigned captures{},lastMeshes{},lastFrames{};int lastX{},lastY{};
@@ -17,6 +18,7 @@ struct SceneCaptureStats {
     unsigned multipass{},seasonsSnow{};
     unsigned cutouts{},cutoutsWaiting{};
     unsigned blacklisted{};
+    unsigned land{};
 };
 struct SharedTiles {
     ID3D11ShaderResourceView* view{};
@@ -31,8 +33,14 @@ class SceneCapture {
 public:
     static constexpr float kFirstSeconds=1,kLaterSeconds=60;
     static constexpr float kAgainSeconds[3]{3,8,20};
+    static constexpr float kLandRests=0.4f,kLandLongest=1.5f;
+    static constexpr float kLandFromRecord=3,kLandFromLand=0.25f;
     static constexpr int kSharedGrid=5,kSharedHalf=kSharedGrid/2;static constexpr unsigned kSharedSlices=kSharedGrid*kSharedGrid;
-    void Reset() {cells_.clear();stats_={};first_={};frames_=0;textures_.clear();sliceOf_.clear();slices_={};}
+    void Reset() {cells_.clear();stats_={};first_={};frames_=0;textures_.clear();sliceOf_.clear();slices_={};changed_.clear();watch_=0;}
+    void FollowLand(bool on) {followLand_=on;}
+    std::vector<GroundBlocks> TakeChanged() {return std::exchange(changed_,{});}
+    std::vector<SceneTops::CellKey> RedrawnCells() const;
+    unsigned BareCells() const;
     void Share(bool on) {share_=on;}
     SharedTiles Shared() const;
     std::uint64_t SharedCopies() const {return sharedCopies_;}
@@ -46,7 +54,8 @@ public:
     FirstTiles TakeFirstTiles() {auto out=first_;first_={};return out;}
     bool Failed() const {return failed_;}
 private:
-    struct CellState {float due{};unsigned captures{},lastMeshes{};bool settled{},drawnSettled{};float seen{},seenDistance{};bool tiled{};};
+    struct CellState {float due{};unsigned captures{},lastMeshes{};bool settled{},drawnSettled{};float seen{},seenDistance{};bool tiled{};
+        std::uint64_t redrawn{},watched{};float redrawnSince=-1,redrawnDue=-1;LandRecord record;std::vector<float> planted;bool bare{};};
     HeightCapture gpu_;ID3D11Device* device_{};bool failed_{};
     std::map<SceneTops::CellKey,CellState> cells_;
     std::map<std::string,SeenTexture> textures_;
@@ -59,5 +68,6 @@ private:
     SceneTops::CellKey sharing_{};
     int playerCellX_{},playerCellY_{};
     std::uint64_t sharedCopies_{};
+    bool followLand_=true;unsigned watch_{};std::vector<GroundBlocks> changed_;
 };
 }

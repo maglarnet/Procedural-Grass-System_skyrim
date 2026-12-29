@@ -2,6 +2,7 @@
 #include "GroundPatch.h"
 #include "Density.h"
 #include "LandSurface.h"
+#include "EditedLand.h"
 #include "SceneTops.h"
 #include "LandMask.h"
 #include "MaskEdge.h"
@@ -19,6 +20,7 @@
 #include <optional>
 #include <cmath>
 #include <iostream>
+#include <map>
 #include <stdexcept>
 using namespace NMN::Grass;
 namespace {
@@ -461,6 +463,117 @@ void CheckGround() {
             static float falling[4][289]{};falling[0][1*17+2]=128;
             Require(std::abs(LandNormalZ(falling,160,32)-1)<1e-4f&&std::abs(LandNormalZ(falling,224,96)-1/std::sqrt(3.0f))<1e-4f,"square (1,0) splits from corner (1,0) to (0,1)");
             std::cout<<"Drawn ground slope (plane, checkerboard): PASS\n";
+            for(float px:{0.0f,10.0f,700.0f,2047.0f,2048.0f,2100.0f,4096.0f})for(float py:{0.0f,5.0f,1500.0f,3000.0f,4096.0f})
+                Require(std::abs(LandHeight(plane,px,py)-(a*px+b*py))<0.01f,"a plane's height everywhere on the drawn ground");
+            Require(std::abs(LandHeight(rising,96,32)-32)<1e-3f&&std::abs(LandHeight(rising,32,96)-32)<1e-3f&&std::abs(LandHeight(rising,64,64)-64)<1e-3f,"a square split from its corner (0,0)");
+            Require(std::abs(LandHeight(falling,160,32))<1e-3f&&std::abs(LandHeight(falling,224,96)-64)<1e-3f&&std::abs(LandHeight(falling,192,64))<1e-3f&&std::abs(LandHeight(falling,255.99f,127.99f)-128)<0.05f,"a square split from its corner (1,0)");
+            static float rough[4][289]{};
+            for(int q=0;q<4;++q)for(int y=0;y<17;++y)for(int x=0;x<17;++x) {
+                const unsigned vx=static_cast<unsigned>((q&1)*16+x),vy=static_cast<unsigned>((q>>1)*16+y);
+                rough[q][y*17+x]=static_cast<float>((vx*7919u+vy*104729u)%97u)*2;
+            }
+            float worst=0;
+            for(int i=0;i<20000;++i) {
+                const float px=std::fmod(static_cast<float>(i)*37.7f,4090.0f)+2,py=std::fmod(static_cast<float>(i)*91.3f,4090.0f)+2;
+                float gx{},gy{};LandGradient(rough,px,py,gx,gy);const float d=0.01f;
+                worst=std::max(worst,std::abs(LandHeight(rough,px+d,py+d)-LandHeight(rough,px,py)));
+                Require(std::abs(gx)<=194.0f/128+1e-3f&&std::abs(gy)<=194.0f/128+1e-3f,"no slope past the table's own steps");
+            }
+            Require(worst<0.05f,"rough ground's height has no step at any triangle's edge");
+            std::cout<<"Drawn ground height (plane, both splits, no steps on rough ground): PASS\n";
+        }
+        {
+            constexpr unsigned n=SceneTops::kSize;const float t=SceneTops::kTexel,a=0.3f,b=-0.2f;
+            auto plane=[&](float x,float y){return 500+a*x+b*y;};
+            std::vector<float> heights(static_cast<std::size_t>(n)*n);std::vector<std::uint8_t> rules(heights.size(),SceneTops::kLandRule);
+            auto in=[](unsigned v,unsigned lo,unsigned hi){return v>=lo&&v<=hi;};
+            for(unsigned y=0;y<n;++y)for(unsigned x=0;x<n;++x) {
+                const auto i=static_cast<std::size_t>(y)*n+x;const float h=plane((static_cast<float>(x)+0.5f)*t,(static_cast<float>(y)+0.5f)*t);
+                const float over=in(x,100,110)&&in(y,100,110)?60.0f:in(x,200,203)&&in(y,200,203)?1.0f:in(x,300,340)&&in(y,300,340)?900.0f:0.0f;
+                heights[i]=h+over;if(over>0)rules[i]=over==60?3:0;
+            }
+            SceneTops tops;tops.SetTile({0,0},heights,rules,1);
+            for(int dy=-1;dy<=1;++dy)for(int dx=-1;dx<=1;++dx)if(dx||dy)tops.SetTile({dx,dy},std::vector<float>(static_cast<std::size_t>(n)*n,SceneTops::kEmpty),1);
+            Require(tops.HasLand({0,0})&&!tops.HasLand({1,0})&&tops.LandTiles()==1,"only the redrawn cell's tile holds land");
+            Require(tops.Top(1500,3000)==SceneTops::kEmpty&&tops.SurfaceAt(1500,3000)->rule==0,"the land is no object and carries no mesh rule");
+            Require(tops.SurfaceAt(105*t,105*t)->rule==3&&tops.HeightOn(105*t,105*t,3),"a rock on it keeps its height and rule");
+            Require(!tops.LandAt(4096+100,100)&&!tops.LandAt(100,-9000),"elsewhere the ground is the game's own");
+            float worst=0;
+            for(float px:{0.0f,1.0f,77.7f,1500.0f,2900.0f,4095.9f})for(float py:{0.0f,3.0f,1900.0f,3500.0f,4095.9f}) {
+                const auto land=tops.LandAt(px,py);Require(land&&!land->covered,"open ground is seen");
+                worst=std::max(worst,std::abs(land->height-plane(px,py)));
+                Require(std::abs(land->gx-a)<1e-2f&&std::abs(land->gy-b)<1e-2f,"its slope is the drawn one's");
+            }
+            Require(worst<0.02f,"its height is the drawn one's, to the cell's edges");
+            using Verdict=SceneTops::Verdict;
+            Require(tops.Query(1500,3000,plane(1500,3000),128)==Verdict::Clear,"open redrawn ground is clear");
+            Require(tops.Query(105*t,105*t,tops.LandAt(105*t,105*t)->height,128)==Verdict::Object,"the rock stands on it");
+            Require(tops.Query(320*t,320*t,tops.LandAt(320*t,320*t)->height,128)==Verdict::Overhang,"the roof hangs over it");
+            const auto rock=*tops.LandAt(105*t,105*t),slab=*tops.LandAt(202*t,202*t),roof=*tops.LandAt(320*t,320*t);
+            Require(rock.covered&&slab.covered&&roof.covered,"what covers the ground is known");
+            Require(std::abs(rock.height-plane(105*t,105*t))<8&&std::abs(roof.height-plane(320*t,320*t))<30,"under a cover the ground is filled from round it");
+            Require(slab.height<=plane(202*t,202*t)+1.01f,"and lies no higher than its cover");
+            std::vector<bool> covered;const auto samples=tops.LandSamples({0,0},&covered);
+            Require(samples.size()==static_cast<std::size_t>(kGroundSamples)*kGroundSamples&&covered.size()==samples.size()&&tops.LandSamples({1,0}).empty(),"samples of the redrawn cell alone");
+            Require(std::abs(samples[50*kGroundSamples+3]-plane(3*32+4,50*32+4))<0.02f&&!covered[50*kGroundSamples+3]&&covered[26*kGroundSamples+26],"at (4, 4) and every 32 units on");
+            LandRecord record;record.base=500;record.heights.resize(4*289);
+            for(int q=0;q<4;++q)for(int y=0;y<17;++y)for(int x=0;x<17;++x)record.heights[static_cast<std::size_t>(q)*289+static_cast<std::size_t>(y*17+x)]=a*static_cast<float>(((q&1)*16+x)*128)+b*static_cast<float>(((q>>1)*16+y)*128);
+            const auto own=record.Samples();
+            Require(LandRecord{}.Samples().empty()&&CompareGround(0,0,own,samples,3,&covered).changed.none(),"a cell redrawn as it was changes nothing, under covers either");
+            Require(CompareGround(0,0,{},samples,3).changed.all()&&CompareGround(0,0,own,{},3).changed.all(),"unknown ground counts as changed");
+            auto now=samples;for(auto& h:now)h+=0.2f;for(int y=80;y<84;++y)for(int x=60;x<64;++x)now[static_cast<std::size_t>(y)*kGroundSamples+static_cast<std::size_t>(x)]+=40;
+            auto blocks=CompareGround(0,0,samples,now,0.25f,&covered);
+            Require(blocks.changed.count()==1&&blocks.changed[20*GroundBlocks::kSide+15]&&blocks.Holds(15*128+1,20*128+127)&&!blocks.Holds(15*128-1,20*128+1)&&!blocks.Holds(15*128+4096,20*128),"only the mound's block changed");
+            auto kept=samples;TakeGround(blocks,now,kept);
+            Require(kept[80*kGroundSamples+60]==now[80*kGroundSamples+60]&&kept[0]==samples[0],"what stood still keeps the ground its grass was grown on");
+            for(auto& h:now)h+=0.2f;
+            Require(CompareGround(0,0,kept,now,0.25f).changed.count()==GroundBlocks::kSide*GroundBlocks::kSide-1u,"so small changes add up until they count");
+            auto guess=samples;std::vector<bool> hidden(samples.size(),false);
+            for(int i=0;i<200;++i) {guess[static_cast<std::size_t>(i)]+=9;hidden[static_cast<std::size_t>(i)]=true;}
+            Require(CompareGround(0,0,samples,guess,0.25f,&hidden).changed.none()&&CompareGround(0,0,samples,guess,0.25f).changed.any(),"a guess under a cover is no change");
+            tops.SetTile({0,0},std::vector<float>(static_cast<std::size_t>(n)*n,SceneTops::kEmpty),std::vector<std::uint8_t>(static_cast<std::size_t>(n)*n,0),2);
+            Require(!tops.HasLand({0,0})&&!tops.LandAt(1500,3000),"a tile without land gives the ground back to the game's");
+            std::vector<float> holes(16,-1);Require(!FillLand(holes,4,0),"no height at all fills nothing");
+            holes[5]=7;Require(FillLand(holes,4,0)&&std::all_of(holes.begin(),holes.end(),[](float h){return h==7;}),"one height fills the rest");
+            std::cout<<"Redrawn ground: heights, slope, covers, filling, samples, changed blocks, undone: PASS\n";
+        }
+        {
+            for(float spacing:{32.0f,48.0f,30.0f}) {
+                Limits grid;grid.maxRoots=200000;World field(grid);field.Reset(9);Density walk;DensitySettings s;s.spacing=spacing;s.range=6000;s.probes=100000;s.milliseconds=1000;s.maxGenerated=200000;
+                const std::array<SourceTile,2> cells{{{-1,0},{0,0}}};const Vec3 center{0,2048,0};
+                const auto domain=TerrainTiles(cells,center,6000,grid.tileSize,grid.maxTiles);
+                GroundBlocks left{-1,0,{}},right{0,0,{}};left.changed.set(5*32+31);right.changed.set(5*32);right.changed.set(9*32+20);right.changed.set(31*32+31);
+                const std::array<GroundBlocks,2> moved{left,right};
+                float raised=0;auto changed=[&](float x,float y){return left.Holds(x,y)||right.Holds(x,y);};
+                auto wet=[](float x,float y){return PositionSeed({x,y,0})%9==0;};
+                auto ground=[&](Vec3 p){
+                    const bool up=raised>0&&changed(p.x,p.y);
+                    if(wet(p.x,p.y)&&!up)return DensitySample{GroundStatus::Rejected,0,DensityReason::Water};
+                    return DensitySample{GroundStatus::Valid,p.x*0.1f+(up?raised:0)};
+                };
+                for(int i=0;i<200;++i)walk.Update(field,domain,center,1+static_cast<float>(i)*0.01f,s,ground);
+                std::map<std::pair<float,float>,std::pair<unsigned,float>> before,after;
+                for(const auto& r:field.Capture().roots)before[{r.root.position.x,r.root.position.y}]={r.root.seed,r.root.position.z};
+                const auto count=field.RootCount();Require(before.size()==count&&count>1000,"the field is grown, a root a spot");
+                unsigned inside=0;for(const auto& [at,root]:before)inside+=changed(at.first,at.second)?1u:0u;
+                Require(walk.Update(field,domain,center,4,s,ground).attempted==0,"every spot has its answer");
+                Require(walk.Regrow(field,{}).removed==0&&walk.Regrow(field,{}).reopened==0&&field.RootCount()==count,"no change, nothing taken up");
+                raised=100;const auto regrown=walk.Regrow(field,moved);
+                Require(regrown.removed==inside&&inside>0&&regrown.reopened>regrown.removed&&field.RootCount()==count-inside,"the grass of the changed blocks is taken up, and the refused spots there asked again too");
+                std::size_t asked=0;for(int i=0;i<200;++i)asked+=walk.Update(field,domain,center,5+static_cast<float>(i)*0.01f,s,ground).attempted;
+                Require(asked==regrown.reopened,"only those spots are asked again");
+                for(const auto& r:field.Capture().roots)after[{r.root.position.x,r.root.position.y}]={r.root.seed,r.root.position.z};
+                Require(after.size()==field.RootCount()&&field.RootCount()==count-inside+regrown.reopened,"every one of them grows, and no spot twice");
+                for(const auto& [at,root]:after) {
+                    const auto was=before.find(at);const bool up=changed(at.first,at.second);
+                    Require(std::abs(root.second-(at.first*0.1f+(up?100.0f:0.0f)))<0.01f,"on the new ground inside, on the old one outside");
+                    Require(was!=before.end()?was->second.first==root.first:up&&wet(at.first,at.second),"the same clumps at the same spots");
+                }
+            }
+            PendingCells cells(65,3,2);PendingScan scan;const auto first=*cells.Next(scan);
+            Require(!cells.Decided(first),"a waiting cell has no answer");cells.Resolve(first);Require(cells.Decided(first)&&!cells.Decided(65),"a resolved one has");
+            cells.Reopen(first);Require(!cells.Decided(first),"until it is asked again");
+            std::cout<<"Grass on changed ground: taken up and grown again in the changed blocks alone, no twins, refused spots asked again: PASS\n";
         }
         {
             SceneTops tops;using Verdict=SceneTops::Verdict;constexpr unsigned n=SceneTops::kSize;const float t=SceneTops::kTexel;
