@@ -1,5 +1,6 @@
 // SPDX-License-Identifier: GPL-3.0-only
 #pragma once
+#include "AreaStyles.h"
 #include <string>
 #include <vector>
 namespace NMN::Grass::SettingsMenu {
@@ -10,10 +11,11 @@ struct Values {
     std::string rules;
     std::string look,preset;
     std::string work,reloaded;
+    std::vector<AreaChoice> areas;
     bool operator==(const Values&) const=default;
 };
 struct Change {const char* key{};float value{};bool save{};std::string text;};
-struct Names {std::vector<std::string> looks,presets;};
+struct Names {std::vector<std::string> looks,presets;std::vector<AreaStyles> areas;};
 bool Register(std::string& why,std::string version);
 void Show(const Values& values);
 void Offer(Names names);

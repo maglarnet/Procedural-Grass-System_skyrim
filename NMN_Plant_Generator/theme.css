@@ -25,7 +25,7 @@ header .actions{flex-wrap:wrap;align-items:center}
 [data-theme=dark] input::placeholder{color:#acb8ae;opacity:1}
 [data-theme=dark] :is(button,.button):enabled:hover,[data-theme=dark] .button:hover{filter:brightness(1.13)}
 [data-theme=dark] :is(button,input,select,.button,#speciesTabs button):focus-visible{outline:2px solid #e8c38b;outline-offset:2px}
-[data-theme=dark] :is(button.primary,#speciesTabs button[aria-selected=true]){background:#a7c7a0;color:#17291f;border-color:#a7c7a0}
+[data-theme=dark] :is(button.primary,#speciesTabs button[aria-selected=true],#places button[aria-pressed=true]){background:#a7c7a0;color:#17291f;border-color:#a7c7a0}
 [data-theme=dark] :is(.seg,#speciesTabs){background:#151c19}
 [data-theme=dark] :is(.seg button,#speciesTabs button,nav button,.treeRow,#grounds button){color:var(--text)}
 [data-theme=dark] nav button[aria-pressed=true]{color:var(--accent);border-color:var(--accent)}
@@ -37,3 +37,4 @@ header .actions{flex-wrap:wrap;align-items:center}
 [data-theme=dark] .profile{background:#39453f}
 [data-theme=dark] :is(.preset canvas,#cards img){background:#414d45;border-radius:5px}
 [data-theme=dark] :is(#grounds button,.treeRow,nav button):hover{background:#35443c}
+[data-theme=dark] :is(#exportFiles,#exportDialog){border-color:var(--edge)}

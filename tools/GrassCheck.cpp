@@ -7,6 +7,7 @@
 #include "Ini.h"
 #include "GrassLook.h"
 #include "GrassRules.h"
+#include "AreaStyles.h"
 #include "CityWorld.h"
 #include "GrassPrograms.h"
 #include "EnbSafeShader.h"
@@ -85,8 +86,9 @@ void CheckLook() {
         for(const char* key:{"NMN_RootColor","NMN_TipColor","NMN_DryRootColor","NMN_DryTipColor","NMN_HeadColor","NMN_DryHeadColor"})Require(ParseColour(look.Text(key)).has_value(),name+": "+key+" is a colour");
         const auto values=ReadLook(look);
         if(name=="Default")Require(values.seedHeads==0&&values.headLength==0.22f&&values.headWidth==2.5f&&values.stemWidth==0.4f&&values.stiffness==1,"Default.ini: no seed heads, stiffness 1, the reader's defaults");
-        Require(values.tuftHeight==0&&values.tuftUnits==200,name+": ships without tufts, at the reader's width");
-        if(name=="Wheat")Require(values.seedHeads==0.9f&&values.stiffness==1.3f&&values.headLength==0.22f,"Wheat.ini: most blades headed, stiffer than grass");
+        const bool tufts=name=="Meadow"||name=="Steppe"||name=="DryStalks";
+        Require(values.tuftHeight==(tufts?0.5f:0.0f)&&values.tuftUnits==200,name+(tufts?": ships with tufts":": ships without tufts")+", at the reader's width");
+        if(name=="Wheat")Require(values.seedHeads==0&&values.stiffness==1.3f&&values.headLength==0.22f,"Wheat.ini: no seed heads until asked for, stiffer than grass");
         Require(look.Clamped().empty(),name+": every value in range"+(look.Clamped().empty()?std::string{}:" ("+look.Clamped().front()+")"));
         ++shipped;
     }
@@ -94,7 +96,7 @@ void CheckLook() {
     {
         std::ifstream file(std::filesystem::path(NMN_LOOKS_DIR)/"Default.ini",std::ios::binary);const std::string text((std::istreambuf_iterator<char>(file)),std::istreambuf_iterator<char>());
         const Ini look(text,"[nmn_grasslook]");
-        Require(look.Scalar("NMN_Curvature",0,0,2)==0.85f&&look.Scalar("NMN_BendAtTip",0,0,1)==0.65f&&look.Scalar("NMN_Taper",0,0.1f,1)==0.5f&&look.Scalar("NMN_HeightMinUnits",0,8,128)==24&&look.Scalar("NMN_HeightMaxUnits",0,8,128)==56,"Default.ini is the built-in look");
+        Require(look.Scalar("NMN_Curvature",0,0,2)==0.85f&&look.Scalar("NMN_BendAtTip",0,0,1)==0.65f&&look.Scalar("NMN_Taper",0,0.1f,1)==0.5f&&look.Scalar("NMN_HeightMinUnits",0,8,128)==17&&look.Scalar("NMN_HeightMaxUnits",0,8,128)==102,"Default.ini is the built-in look, but for its heights");
         const auto root=ParseColour(look.Text("NMN_RootColor"));
         Require(root&&close(root->r,kRootGreen.r)&&close(root->g,kRootGreen.g)&&close(root->b,kRootGreen.b),"Default.ini's colours are the built-in palette");
     }
@@ -288,6 +290,148 @@ std::string PlantJson(const std::string& id,unsigned triangles0,float z,float ph
         "\"motion\":{\"stiffness\":1.5,\"branchAmplitude\":2,\"flutterAmplitude\":0.5,\"flutterFrequency\":6,\"foldLimitDegrees\":80},"
         "\"far\":{\"color\":\"#6f8a3c\",\"coverage\":0.3}"+extra+",\"variants\":[{\"lods\":["+lod(triangles0)+","+lod(2)+","+lod(1)+"]}]}";
 }
+std::string FileText(const std::filesystem::path& path) {
+    std::ifstream file(path,std::ios::binary);return {std::istreambuf_iterator<char>(file),std::istreambuf_iterator<char>()};
+}
+void CheckSplitPresets(const std::filesystem::path& folder) {
+    const std::vector<std::string> regions{"WeatherTundra","WeatherReach","WeatherFallForest","WeatherPineForest","WeatherVolcanicTundra","WeatherTundraMarsh","WeatherSnow","WeatherCoast","VolcanicAsh01",""};
+    std::vector<GroundTexture> grounds;std::vector<std::string> presets,texts;
+    for(const auto& entry:std::filesystem::directory_iterator(folder/"Areas"/"Tundra"))presets.push_back(StyleOf(entry.path().filename().string()));
+    for(const auto& preset:presets) {
+        texts.push_back(FileText(folder/RulesFileName(preset,Season::None)));Require(!texts.back().empty(),preset+": its rules file");
+        std::string_view text=texts.back(),name;
+        while(!text.empty()) {
+            const auto end=text.find('\n');auto line=SeasonText::Trim(text.substr(0,end));text=end==text.npos?std::string_view{}:text.substr(end+1);
+            if(line.starts_with(";\"")&&line.ends_with("\"")) {name=line.substr(2,line.size()-3);continue;}
+            const auto bar=line.find('|'),equals=line.find('=');
+            if(name.empty()||line.starts_with(';')||bar==line.npos||equals==line.npos)continue;
+            const std::string id(SeasonText::Trim(line.substr(bar+1,equals-bar-1)));
+            GroundTexture ground{std::string(name),"",std::string(line.substr(0,bar)),static_cast<std::uint32_t>(std::strtoul(id.c_str(),nullptr,16)),false};name={};
+            if(std::none_of(grounds.begin(),grounds.end(),[&](const GroundTexture& g){return g.editorId==ground.editorId;}))grounds.push_back(std::move(ground));
+        }
+    }
+    auto told=[](const GrassRule& rule) {
+        if(rule.density<=0)return std::string{"nothing"};
+        std::string out=std::to_string(rule.density);for(const auto& entry:rule.mix)out+=" "+LowerText(entry.look)+":"+std::to_string(entry.weight);return out;
+    };
+    auto grows=[&](const GrassRules& rules,const GroundTexture& ground,const std::string& region) {
+        for(std::size_t a=0;a<rules.areas.size();++a) {
+            const auto& own=rules.areas[a].regions;
+            if(std::none_of(own.begin(),own.end(),[&](const std::string& name){return GrassRules::AreaNames(name,region);}))continue;
+            if(const int d=rules.DecideIn(a,ground);d>=0)return told(rules.areas[a].rules[static_cast<std::size_t>(d)]);
+        }
+        const int d=rules.Decide(ground);return d<0?std::string{rules.grassListsGrow?"its grass list":"nothing"}:told(rules.rules[static_cast<std::size_t>(d)]);
+    };
+    unsigned asked=0,byStyle=0,apart=0;std::string first;
+    for(std::size_t a=0;a<presets.size();++a)for(std::size_t b=0;b<presets.size();++b) {
+        GrassRules laid(texts[a]);const GrassRules base(texts[a]),whole(texts[b]);unsigned files=0;
+        for(const auto& area:std::filesystem::directory_iterator(folder/"Areas")) {
+            const auto file=area.path()/(presets[b]+".ini");const auto text=FileText(file);
+            Require(!text.empty(),"a style for each area: "+file.string());
+            const auto note=laid.Lay(GrassRules(text,true),file.filename().string());++files;
+            if(a!=b)std::cout<<"  "<<presets[a]<<" + "<<area.path().filename().string()<<": "<<presets[b]<<": "<<note<<"\n";
+        }
+        for(const auto& problem:laid.styleProblems)std::cout<<"  "<<problem<<"\n";
+        Require(files==9&&laid.problems.empty()&&laid.styleProblems.empty()&&laid.NamedLooks().size()<=255,"nine areas laid without a complaint");
+        for(const auto& ground:grounds)for(const auto& region:regions) {
+            const int d=laid.Decide(ground);const bool styled=d>=0&&!laid.rules[static_cast<std::size_t>(d)].from.empty();
+            const bool shared=std::any_of(laid.areas.begin(),laid.areas.end(),[&](const AreaSection& s){return !s.from.empty()&&
+                std::any_of(s.regions.begin(),s.regions.end(),[&](const std::string& name){return GrassRules::AreaNames(name,region);})&&
+                std::any_of(s.rules.begin(),s.rules.end(),[&](const GrassRule& r){return GrassRules::Matches(r,ground);});});
+            ++asked;byStyle+=styled||shared;const auto now=grows(laid,ground,region),then=grows(styled||shared?whole:base,ground,region);
+            if(now==then)continue;
+            if(!apart++)first=presets[a]+" with "+presets[b]+"'s areas, "+ground.editorId+" in "+(region.empty()?"no region":region)+": "+now+", not "+then;
+        }
+        std::cout<<"  "<<presets[a]<<" with every area as "<<presets[b]<<": "<<laid.NamedLooks().size()<<" looks and plants\n";
+    }
+    std::cout<<"  "<<asked<<" grounds and regions asked, "<<byStyle<<" a style's, "<<apart<<" apart"<<(apart?", the first "+first:std::string{})<<"\n";
+    Require(!apart,"a preset cut into its areas grows as itself");
+}
+void CheckAreaStyles() {
+    std::vector<std::string> problems;
+    const auto chosen=ReadAreaChoices(" Tundra: Flowers ,Fall Forest:Red",problems);
+    Require(chosen==std::vector<AreaChoice>{{"Tundra","Flowers"},{"Fall Forest","Red"}}&&problems.empty()&&AreaChoicesText(chosen)=="Tundra: Flowers, Fall Forest: Red"&&
+        ReadAreaChoices(AreaChoicesText(chosen),problems)==chosen&&ReadAreaChoices("  ",problems).empty()&&problems.empty(),"the areas' styles read, written and read again; none for an empty value");
+    Require(ReadAreaChoices("Tundra, : Red, Reach: a/b, Snow:, tundra: Red, TUNDRA: Dry,",problems)==std::vector<AreaChoice>{{"tundra","Red"}}&&problems.size()==6,
+        "no style, no area, a name no file can have, an area given twice and an empty part are left out and reported ("+std::to_string(problems.size())+")");
+    Require(StyleFileName("Red",Season::None)=="Red.ini"&&StyleFileName("Red",Season::Winter)=="Red.Winter.ini"&&StyleOf("Red.ini")=="Red"&&StyleOf("Red tall.WINTER.INI")=="Red tall"&&
+        StyleOf("Red.txt").empty()&&StyleOf(".ini").empty()&&!ValidFileName(StyleOf(".Winter.ini"))&&!ValidFileName(StyleOf("Red.old.ini")),"a style's files, the seasons' own too, and the style a file belongs to");
+    {
+        auto files=[](std::vector<std::string> there){return [there=std::move(there)](const std::string& name){return std::find(there.begin(),there.end(),name)==there.end()?std::string{}:"text of "+name;};};
+        const auto winter=ChooseStyleFile("Red",Season::Winter,files({"Red.ini","Red.Winter.ini"})),summer=ChooseStyleFile("Red",Season::Summer,files({"Red.ini","Red.Winter.ini"}));
+        const auto all=ChooseStyleFile("Red",Season::None,files({"Red.ini","Red.Winter.ini"})),lost=ChooseStyleFile("Red",Season::Summer,files({"Red.Winter.ini"}));
+        Require(winter.file=="Red.Winter.ini"&&winter.season&&winter.text=="text of Red.Winter.ini"&&summer.file=="Red.ini"&&!summer.season&&!summer.text.empty()&&all.file=="Red.ini"&&lost.text.empty()&&lost.file=="Red.ini",
+            "a season's own file, else the style's for all year, else none");
+    }
+    {
+        const std::vector<AreaStyles> areas{{"Ash",{"Dry"}},{"Reach",{"Dry","Green"}},{"Tundra",{"dry","Green","Red"}}};
+        Require(EveryStyle(areas)==std::vector<std::string>{"Dry","Green","Red"},"every style once, whatever its case");
+        const auto dry=ChooseEverywhere(areas,"Dry"),green=ChooseEverywhere(areas,"green");
+        Require(dry==std::vector<AreaChoice>{{"Ash","Dry"},{"Reach","Dry"},{"Tundra","dry"}}&&green==std::vector<AreaChoice>{{"Reach","Green"},{"Tundra","Green"}}&&ChooseEverywhere(areas,"").empty(),
+            "one style for all: the areas that have it, the rest as the grass mod");
+        Require(ChosenEverywhere({},areas)==""&&ChosenEverywhere(dry,areas)=="Dry"&&ChosenEverywhere(green,areas)=="Green"&&!ChosenEverywhere(WithStyle(dry,"Tundra","Red"),areas)&&
+            !ChosenEverywhere(WithStyle(dry,"Ash",""),areas)&&!ChosenEverywhere({{"Ash","Gone"}},areas)&&!ChosenEverywhere({{"Gone","Dry"}},areas),"the style all areas share, none, or a mixture");
+        Require(StyleIn(dry,"reach")=="Dry"&&StyleIn(dry,"Coast").empty()&&WithStyle({},"Ash","")==std::vector<AreaChoice>{}&&WithStyle({},"Ash","Dry")==std::vector<AreaChoice>{{"Ash","Dry"}}&&
+            WithStyle(WithStyle(dry,"ash","Red"),"ASH","")==std::vector<AreaChoice>{{"Reach","Dry"},{"Tundra","dry"}},"one area's style changed, added and taken away");
+    }
+    const auto size=[](const AreaSection& s){return s.regions.front()=="Volcanic"?1.0:s.regions.front()=="Reach"?3.0:s.regions.front()=="Tundra"?4.0:s.regions.front()=="Pine"?8.0:0.5;};
+    const std::string base="[NMN_GrassRules]\nNMN_GrassListsGrow=0\nNMN_MixPatchUnits=800\nLTundra01 = 1 : Pampas\nLPine01 = 1 : Poppy\nLRocks01 = 0.5 : Meadow\nLField01 = 1 : Meadow\n"
+        "[NMN_Area:Tundra, Reach]\nLField01 = 1 : Curly\n[NMN_Area:Volcanic]\nLRocks01 = 1 : Dry\n[NMN_MeshRules]\nroof.dds = 1 : Straw\n[NMN_MeshBlacklist]\nbridge.nif\n";
+    const std::string flowers="[NMN_GrassRules]\nLTundra01 = 0.8 : Flowers\n[NMN_Area:Tundra]\nLField01 = 0.7 : Flowers\n[NMN_MeshRules]\nroof.dds = 0.3 : Flowers\n[NMN_MeshBlacklist]\ngate.nif\n";
+    const GroundTexture tundra{"LTundra01","","",0,false},pine{"LPine01","","",0,false},rocks{"LRocks01","","",0,false},field{"LField01","","",0,false};
+    auto grows=[](const GrassRules& rules,const GroundTexture& ground,std::initializer_list<const char*> regions) {
+        for(std::size_t a=0;a<rules.areas.size();++a) {
+            const auto& own=rules.areas[a].regions;
+            if(std::none_of(own.begin(),own.end(),[&](const std::string& name){return std::any_of(regions.begin(),regions.end(),[&](const char* r){return GrassRules::AreaNames(name,r);});}))continue;
+            if(const int d=rules.DecideIn(a,ground);d>=0)return rules.areas[a].rules[static_cast<std::size_t>(d)].mix.front().look;
+        }
+        const int d=rules.Decide(ground);return d<0?std::string{}:rules.rules[static_cast<std::size_t>(d)].mix.front().look;
+    };
+    {
+        GrassRules laid(base);const auto told=laid.Lay(GrassRules(flowers,true),"Areas\\Tundra\\Flowers.ini");laid.OrderAreas(size);
+        Require(laid.problems.empty()&&laid.styleProblems.empty()&&!laid.grassListsGrow&&laid.patchUnits==800,"the rules file's settings stay");
+        Require(grows(laid,tundra,{"Tundra"})=="Flowers"&&grows(laid,tundra,{})=="Flowers"&&grows(laid,field,{"Tundra"})=="Flowers"&&grows(laid,field,{"Reach"})=="Curly"&&grows(laid,field,{"Pine"})=="Meadow"&&
+            grows(laid,pine,{"Pine"})=="Poppy"&&grows(laid,rocks,{"Tundra"})=="Meadow","an area's own ground grows its style anywhere, the shared ground within the area only, the other areas as before");
+        Require(laid.areas.size()==3&&laid.areas[0].title=="Reach"&&laid.areas[0].line==8&&laid.areas[0].from.empty()&&told.find("in place of [NMN_Area:Tundra, Reach] (line 8)")!=std::string::npos,
+            "the region is taken from the rules file's own section, which keeps its others: "+told);
+        Require(laid.DecideMesh("roof.dds")==0&&laid.meshRules[0].density==0.3f&&laid.meshRules.size()==1&&laid.meshBlacklist.size()==2,"its mesh rule first, its blacklist line added");
+        const auto looks=laid.NamedLooks();
+        Require(std::find(looks.begin(),looks.end(),"Pampas")==looks.end()&&std::find(looks.begin(),looks.end(),"Straw")==looks.end()&&std::find(looks.begin(),looks.end(),"Flowers")!=looks.end(),
+            "a look only a replaced rule grew is not named any more");
+        Require(LineOf(laid.rules[0])=="line 2 of Areas\\Tundra\\Flowers.ini"&&LineOf(laid.rules[1])=="line 5","a rule's line with its file, for the log");
+        Require(laid.Canonical()!=GrassRules(base).Canonical()&&laid.Canonical().find("style area tundra")!=std::string::npos,"a style laid is a rules change");
+    }
+    {
+        const std::string deep="[NMN_GrassRules]\nLPine01 = 1 : Fern\n[NMN_Area:Pine]\nLRocks01 = 1 : Moss\nLField01 = 1 : Fern\n",dry="[NMN_GrassRules]\nLVolcanic01 = 1 : Ember\n[NMN_Area:Volcanic]\nLPine01 = 1 : Ember\n";
+        for(const bool pineFirst:{true,false}) {
+            GrassRules laid(base);
+            laid.Lay(GrassRules(pineFirst?deep:dry,true),"a");laid.Lay(GrassRules(pineFirst?dry:deep,true),"b");laid.OrderAreas(size);
+            Require(grows(laid,pine,{"Pine"})=="Fern"&&grows(laid,pine,{"Pine","Volcanic"})=="Ember"&&grows(laid,rocks,{"Pine"})=="Moss"&&grows(laid,field,{"Pine","Volcanic"})=="Fern"&&laid.styleProblems.empty(),
+                "the area inside another decides there, whichever was chosen first");
+        }
+        GrassRules own(base);own.Lay(GrassRules(deep,true),"a");own.OrderAreas(size);
+        Require(grows(own,rocks,{"Pine","Volcanic"})=="Dry"&&own.areas.back().title=="Pine","the rules file's own section for the inner area keeps deciding there");
+    }
+    {
+        GrassRules laid(base);
+        laid.Lay(GrassRules("[NMN_GrassRules]\nNMN_MixPatchUnits=100\nbroken\nX = 1 : A\nNMN_Seasons.esp|0x10 = 1 : A\n[NMN_MeshRules]\nNMN_MeshesFollowGround=0\n",true),"a.ini");
+        Require(laid.styleProblems.size()==3&&laid.styleProblems[0].starts_with("a.ini, line 2: NMN_MixPatchUnits")&&laid.patchUnits==800&&laid.meshesFollowGround&&laid.rules.size()==6&&laid.problems.empty(),
+            "a style's settings and its bad line are reported with its file and left out ("+std::to_string(laid.styleProblems.size())+")");
+        laid.Lay(GrassRules("[NMN_GrassRules]\nx = 1 : B\nY = 1 : B\n",true),"b.ini");
+        Require(laid.styleProblems.size()==4&&laid.styleProblems[3].starts_with("b.ini: 1 of its rules")&&grows(laid,{"X","","",0,false},{})=="A"&&grows(laid,{"Y","","",0,false},{})=="B"&&laid.rules[2].pattern=="Y",
+            "a texture two styles name grows the first one's, and is reported");
+        std::string many;for(unsigned i=0;i<62;++i)many+="[NMN_Area:R"+std::to_string(i)+"]\nA = 1\n";
+        GrassRules full(many);full.Lay(GrassRules("[NMN_Area:A]\nB = 1\n[NMN_Area:B]\nB = 1\n[NMN_Area:C]\nB = 1\n",true),"c.ini");
+        Require(full.areas.size()==kMaxAreas&&full.styleProblems.size()==1,"at most 64 sections with the styles'");
+        std::string meshes="[NMN_MeshRules]\n";for(unsigned i=0;i<GrassRules::kMaxMeshRules;++i)meshes+="t"+std::to_string(i)+" = 1\n";
+        GrassRules capped(meshes);capped.Lay(GrassRules("[NMN_MeshRules]\nA = 1\nt3 = 0.5\n",true),"d.ini");
+        Require(capped.meshRules.size()==GrassRules::kMaxMeshRules&&capped.styleProblems.size()==1&&capped.DecideMesh("a")==0&&capped.meshRules[1].density==0.5f,"at most 254 mesh rules with the styles', which come first");
+        Require(GrassRules::Covers("VolcanicAsh*","VolcanicAsh0?")&&GrassRules::Covers("WeatherReach","reach")&&GrassRules::Covers("Reach","WeatherReach")&&!GrassRules::Covers("Tundra","Tundra*")&&!GrassRules::Covers("Tundra","TundraMarsh"),
+            "a style takes the regions it names, not a wider name's");
+        Require(OutlineSize({0,0,4,0,4,2,0,2})==8&&OutlineSize({0,2,4,2,4,0,0,0})==8&&OutlineSize({0,0,4,0,0,3})==6&&OutlineSize({})==0&&OutlineSize({1,1})==0,"the land in an outline, either way round");
+    }
+    std::cout<<"Area styles: the choices, the files, the page's lists, laid over the rules, one area inside another, limits: PASS\n";
+}
 void CheckSettingsWrites() {
     constexpr std::string_view section="[nmn_grasssystem]";
     const std::string crlf="\xEF\xBB\xBF; a note\r\n[NMN_GrassSystem]\r\nNMN_Enabled=1\r\nNMN_Brightness = 1.0   ; how bright\r\n[Other]\r\nNMN_Brightness=3\r\n";
@@ -312,7 +456,7 @@ void CheckSettingsWrites() {
     Require(!reload.Observe(a)&&!reload.Observe(b)&&reload.Observe(b)&&!reload.Observe(b),"an edit is taken once two polls agree");
     Require(reload.Observe(a,true)&&!reload.Observe(a,true),"the plugin's own write is taken at once, and only once");
     Require(reload.Observe(b+std::string(200000,';'),true)&&!reload.Observe("",true),"rules of any sensible length reload; an empty file never does");
-    for(auto key:{"NMN_Enabled","NMN_TreeCards","NMN_Season","NMN_Brightness","NMN_AmbientStrength","NMN_WindLeast","NMN_BloodAmount","NMN_GrassLook","NMN_GrassRules"})
+    for(auto key:{"NMN_Enabled","NMN_TreeCards","NMN_Season","NMN_Brightness","NMN_AmbientStrength","NMN_WindLeast","NMN_BloodAmount","NMN_GrassLook","NMN_GrassRules","NMN_AreaStyles"})
         Require(std::find(kLightKeys.begin(),kLightKeys.end(),key)!=kLightKeys.end(),std::string("the page's ")+key+" rebuilds nothing");
     std::cout<<"Settings: written in place from the game, reloaded at once or after two polls: PASS\n";
 }
@@ -609,6 +753,7 @@ void CheckCore() {
     CheckLook();
     CheckRules();
     CheckAreas();
+    CheckAreaStyles();
     CheckSettingsWrites();
     CheckWetness();
     Require(HalfToFloat(0)==0&&HalfToFloat(0x3c00)==1&&HalfToFloat(0xbc00)==-1,"half normal decode");
@@ -1366,6 +1511,7 @@ void CheckGPU() {
 int main(int argc,char** argv) {
     try {
         std::vector<std::string> wanted;for(int i=1;i<argc;++i)if(const std::string a=argv[i];a=="--hardware")testDriver=D3D_DRIVER_TYPE_HARDWARE;else wanted.push_back(a);
+        if(wanted.size()==2&&wanted[0]=="areas") {CheckSplitPresets(wanted[1]);return 0;}
         const std::pair<const char*,void(*)()> parts[]{{"core",[]{CheckCore();CheckGround();CheckFarCache();CheckFarSource();}},{"selection",[]{CheckSelection(testDriver);}},
             {"draw",[]{CheckCapture(testDriver);CheckGPU();}},{"plants",[]{CheckPlantDraw();CheckMeshPlantDraw();CheckSurfaceDraw();}},{"trees",[]{CheckTreeCards(testDriver);}}};
         for(const auto& w:wanted)Require(std::any_of(std::begin(parts),std::end(parts),[&](const auto& p){return w==p.first;}),"no part named "+w);

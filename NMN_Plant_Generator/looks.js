@@ -17,8 +17,8 @@ const lookKeys=[
 const tuftKeys=['NMN_TuftHeight','NMN_TuftUnits'];
 const lookColours=[['NMN_RootColor','Root, green','#384c22'],['NMN_TipColor','Tip, green','#758d41'],['NMN_DryRootColor','Root, dry','#6f5d32'],
  ['NMN_DryTipColor','Tip, dry','#ac9865'],['NMN_HeadColor','Seed head','#968c50'],['NMN_DryHeadColor','Seed head, dry','#bea064']];
-function blankLook(name='My look'){const v={name,splitHeads:false,splitAngle:29,ownTufts:false,author:"",license:"CC-BY-SA-4.0"};for(const [k,,,,,def] of lookKeys)v[k]=def;for(const [k,,def] of lookColours)v[k]=def;return v}
-function presetLook(name){const v={...blankLook(name),...structuredClone(lookPresets[name])};delete v.blurb;v.name=name;return v}
+function blankLook(name='My look'){const v={name,splitHeads:false,splitAngle:29,ownTufts:false,author:"",license:closedLicense};for(const [k,,,,,def] of lookKeys)v[k]=def;for(const [k,,def] of lookColours)v[k]=def;return v}
+function presetLook(name){const v={...blankLook(name),license:'CC-BY-SA-4.0',...structuredClone(lookPresets[name])};delete v.blurb;v.name=name;return v}
 function validLookName(name){return typeof name==='string'&&name.length>=1&&name.length<=64&&/^[A-Za-z0-9 _-]+$/.test(name)&&name.trim()===name}
 function validateLook(v){
  const errors=[];
@@ -123,8 +123,8 @@ function lookClump(v,clumpSeed,lod){
  }
  return {stride:vertexSize,vertices:out};
 }
-function lookPlant(v){
- const variants=[0,1,2].map(i=>({lods:[0,1,2].map(l=>lookClump(v,0x5bd1e995+i*7919,l))}));
+function lookPlant(v,clumps=v.splitHeads?1:3){
+ const variants=Array.from({length:clumps},(_,i)=>i).map(i=>({lods:[0,1,2].map(l=>lookClump(v,0x5bd1e995+i*7919,l))}));
  const verts=variants[0].lods[0].vertices,b=verts.length?bounds(verts):{height:1,radius:1};
  const result={format:'NMN_Look',name:v.name,height:b.height,radius:Math.max(8,v.NMN_RootSpreadUnits),
   instance:{scaleMin:1-v.NMN_ClumpSizeVariation,scaleMax:1+v.NMN_ClumpSizeVariation,tiltMaxDegrees:3,hueJitter:.01,valueJitter:.04+.06*v.NMN_ColorPatches},
@@ -143,7 +143,7 @@ function lookPlant(v){
 const fmt=x=>String(Math.round(x*1000)/1000);
 const iniColour=h=>rgb(h).map(c=>Math.round(c*255)).join(',');
 function lookIni(v){
- const lines=['; NMN Grass System look: '+v.name+'. Made with the NMN Plant Generator 0.8.22.',
+ const lines=['; NMN Grass System look: '+v.name+'. Made with the NMN Plant Generator 0.8.25.',
   '; Choose it with NMN_GrassLook='+v.name+', or mix it in with a rule. Default.ini says what each key does.','[NMN_GrassLook]'];
  const write=(...groups)=>{for(const [k,,,,,,group] of lookKeys)if(groups.includes(group)&&(v.ownTufts||!tuftKeys.includes(k)))lines.push(k+'='+fmt(v[k]))};
  write('Blades','Clumps','Shape');

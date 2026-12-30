@@ -7,6 +7,11 @@
 #include <vector>
 namespace NMN::Grass {
 using AreaOutline=std::vector<float>;
+inline double OutlineSize(const AreaOutline& outline) {
+    double twice=0;const std::size_t points=outline.size()/2;
+    for(std::size_t i=0;i<points;++i) {const auto next=(i+1)%points;twice+=static_cast<double>(outline[2*i])*outline[2*next+1]-static_cast<double>(outline[2*next])*outline[2*i+1];}
+    return (twice<0?-twice:twice)/2;
+}
 inline constexpr unsigned kMaxAreas=64;
 class AreaShape {
 public:

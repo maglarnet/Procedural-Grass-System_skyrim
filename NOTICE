@@ -36,5 +36,6 @@ Techniques
   and the sky's highlight uses Brian Karis's fit of the environment BRDF.
   The implementations are NMN's.
 
-The plants and grass looks in dist/ were made with the plant generator. The
-plants are CC0-1.0, as each file states. No game assets are included.
+The plants and grass looks in dist/ were made with the plant generator. Each
+plant's file names its author and licence: CC0-1.0, CC-BY-SA-4.0 or
+GPL-3.0-only. No game assets are included.

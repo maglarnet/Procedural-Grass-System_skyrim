@@ -2,13 +2,31 @@
 const el=id=>document.getElementById(id);
 const element=(tag,text)=>{const node=document.createElement(tag);if(text!==undefined)node.textContent=text;return node};
 const fold=s=>s.toLowerCase();
-let doc=ruleDocument('[NMN_GrassRules]\r\nNMN_GrassListsGrow=0\r\n'),dirty=false,loading=false;
+const some=(n,one)=>n+' '+one+(n===1?'':'s');
+const say=text=>{el('message').textContent=text};
+let loading=false;
 const landscapeCatalog=[...groundIndex.values()].map(g=>g.key);
-let selected={key:resolveGround('LFieldGrass01')[0].key,index:null,density:1,mix:[]};
 const library=new Map(),sessionKeys=new Set(landscapeCatalog);
+
+const works=new Map(),names=new Map();
+let lastName='My grass';
+function workFor(area,season){
+ const id=(area?.name||'')+'|'+season;
+ if(!works.has(id))works.set(id,{area,season,doc:area?newStyle(area):ruleDocument('[NMN_GrassRules]\r\nNMN_GrassListsGrow=0\r\n'),under:true,dirty:false,key:null});
+ return works.get(id);
+}
+const placeName=area=>area?.name||'';
+const nameOf=area=>names.get(placeName(area))??(area?lastName:'');
+const hasRules=work=>readGrounds(work.doc).length>0;
+let work=workFor(null,'');
+let selected=freshRow(resolveGround('LFieldGrass01')[0].key);
+function freshRow(key){
+ const own=!work.area||ownerOf(groundIndex.get(fold(key))?.name||key)===work.area;
+ return {key,index:null,section:own?'':'area',density:1,mix:[]};
+}
 function candidates(){
- const rows=readGrounds(doc),placed=new Set(rows.map(r=>fold(r.key)));
- return rows.concat([...sessionKeys].filter(k=>!placed.has(fold(k))).map(key=>({key,index:null,density:1,mix:[]})));
+ const rows=readGrounds(work.doc),placed=new Set(rows.map(r=>fold(r.key)));
+ return rows.concat([...sessionKeys].filter(k=>!placed.has(fold(k))).map(freshRow));
 }
 function filters(){
  const all=[...groundIndex.values()];
@@ -19,30 +37,65 @@ function filters(){
  }
 }
 function resetFilters(){for(const id of ['filterGround','groundArea','groundSource'])el(id).value=''}
+
+const shareOf=name=>work.area?.ground[name]||0;
+const percent=share=>(share<1?share:Math.round(share))+'%';
+const areaGroups={
+ own:{title:()=>"This area's own ground",note:'A mix here grows wherever this ground is painted.'},
+ shared:{title:()=>'Shared ground',note:'A mix here grows in this area only.'},
+ other:{title:()=>"Other areas' ground found here",note:'A mix here grows in this area only.'},
+ everywhere:{title:()=>'Set for every area',note:'These rules change ground other areas use too.'},
+ rest:{title:()=>'All other ground',note:'Little or none of it lies in this area. A mix here grows in this area only.'}
+};
+function areaGroup(row,name){
+ const owner=ownerOf(name);
+ if(owner===work.area&&!row.section)return 'own';
+ if(row.index!==null&&!row.section)return 'everywhere';
+ if(row.index===null&&shareOf(name)<commonGround)return 'rest';
+ return owner&&owner!==work.area?'other':'shared';
+}
+function groundGroups(){
+ const groups=new Map(work.area?Object.keys(areaGroups).map(k=>[k,[]]):[]);
+ for(const row of candidates()){
+  const info=groundIndex.get(fold(row.key)),name=info?.name||row.key,group=work.area?areaGroup(row,name):info?.group||'Custom';
+  if(!groups.has(group))groups.set(group,[]);
+  groups.get(group).push({row,name,info});
+ }
+ for(const list of groups.values())list.sort((a,b)=>shareOf(b.name)-shareOf(a.name)||a.name.localeCompare(b.name));
+ return groups;
+}
 function renderGrounds(){
  const filter=fold(el('filterGround').value.trim()),list=el('grounds'),area=el('groundArea').value,source=el('groundSource').value;
- list.replaceChildren();const groups=new Map();let count=0;
- for(const r of candidates()){
-  const info=groundIndex.get(fold(r.key)),group=info?.group||'Custom',name=info?.name||r.key;
-  const section=group.startsWith('Shared')?'Shared':(!info||group.startsWith('Other'))?'Custom':'Regional';
-  if(area&&area!==group&&area!==section||source&&source!==info?.source||!fold([name,r.key,group].join(' ')).includes(filter))continue;
-  if(!groups.has(group))groups.set(group,[]);
-  groups.get(group).push({r,name});count++;
- }
- el('groundCount').textContent=count+' entries · '+groundIndex.size+' known textures';
+ const groups=groundGroups();let count=0;
+ list.replaceChildren();
  const rank=g=>g.startsWith('Shared')?0:g==='Custom'||g.startsWith('Other')?2:1;
- for(const group of [...groups.keys()].sort((a,b)=>rank(a)-rank(b)||a.localeCompare(b))){
-  const entries=groups.get(group);list.append(element('h3',group+' ('+entries.length+')'));
-  for(const {r,name} of entries.sort((a,b)=>a.name.localeCompare(b.name))){
-   const b=element('button'),label=element('span',name);
-   if(name!==r.key)label.append(element('small',r.key));b.append(label);
-   if(r.index!==null)b.append(element('strong',String(r.density)));
-   b.setAttribute('aria-pressed',String(fold(r.key)===fold(selected.key)&&r.index===selected.index));
-   b.onclick=()=>{selected=r;render()};list.append(b);
+ const order=work.area?[...groups.keys()]:[...groups.keys()].sort((a,b)=>rank(a)-rank(b)||a.localeCompare(b));
+ for(const group of order){
+  const section=group.startsWith('Shared')?'Shared':group==='Custom'||group.startsWith('Other')?'Custom':'Regional';
+  if(!work.area&&area&&area!==group&&area!==section||work.area&&group==='rest'&&!el('moreGround').checked&&!filter)continue;
+  const entries=groups.get(group).filter(e=>fold([e.name,e.row.key,work.area?'':group].join(' ')).includes(filter)&&(work.area||!source||source===e.info?.source));
+  if(!entries.length)continue;
+  count+=entries.length;
+  list.append(element('h3',(work.area?areaGroups[group].title():group)+' ('+entries.length+')'));
+  if(work.area){const note=element('p',areaGroups[group].note);note.className='note';list.append(note)}
+  for(const {row,name} of entries){
+   const b=element('button'),label=element('span',name),share=shareOf(name);
+   if(work.area)label.append(element('small',share?percent(share)+' of the area':'None of it lies here'));
+   else if(name!==row.key)label.append(element('small',row.key));
+   b.append(label);
+   if(row.index!==null)b.append(element('strong',row.density?String(row.density):'bare'));
+   b.setAttribute('aria-pressed',String(fold(row.key)===fold(selected.key)&&row.index===selected.index));
+   b.onclick=()=>{selected=row;render()};list.append(b);
   }
  }
+ if(work.area){
+  const mixed=new Set(readGrounds(work.doc).map(r=>groundIndex.get(fold(r.key))?.name));
+  const covered=[...mixed].reduce((sum,name)=>sum+shareOf(name),0);
+  el('groundCount').textContent=mixed.size?'Your rules cover '+Math.min(100,Math.round(covered))+'% of the area.':'No rules yet. The most common ground is first in each group.';
+ }else el('groundCount').textContent=count+' entries · '+groundIndex.size+' known textures';
 }
 filters();
+el('moreGround').onchange=renderGrounds;
 el('scanGrounds').onchange=async e=>{
  const input=e.target,files=[...input.files];input.disabled=true;
  let records=0;const warnings=[];
@@ -57,19 +110,80 @@ el('scanGrounds').onchange=async e=>{
   }catch(err){warnings.push(file.name+' · '+err.message)}
  }
  landscapeCatalog.splice(0,landscapeCatalog.length,...[...groundIndex.values()].map(g=>g.key));
- const previous=selected.key;expandGrounds(doc);
- selected=candidates().find(r=>fold(r.key)===fold(previous))||candidates()[0];
- filters();resetFilters();render();input.value='';input.disabled=false;
+ for(const w of works.values())expandGrounds(w.doc);
+ filters();resetFilters();select(selected.key);render();input.value='';input.disabled=false;
  el('scanNote').textContent=[records+' LTEX records read from '+files.length+' files. Catalog additions last until you close this page.',...warnings].join(' ');
 };
-function commit(){writeGround(doc,selected);dirty=true;render()}
-el('grassUnderPlants').onchange=()=>{dirty=true;updateField()};
+function select(key){
+ const groups=[...groundGroups().values()].flat();
+ selected=(key&&groups.find(e=>fold(e.row.key)===fold(key))||groups[0]).row;
+}
+function commit(){writeGround(work.doc,selected);work.dirty=true;render()}
+
+function go(area,season){
+ work.key=selected.key;work=workFor(area,season);
+ el('grassUnderPlants').checked=area?workFor(null,'').under:work.under;
+ resetFilters();select(work.key||(area?null:resolveGround('LFieldGrass01')[0].key));say('');render();
+}
+el('season').append(new Option('All year',''),...grassSeasons.map(s=>new Option(s,s)));
+el('season').onchange=e=>go(work.area,e.target.value);
+const opened={presets:[],styles:[]};
+function starts(){
+ const list=[],area=work.area,year=work.season&&works.get(placeName(area)+'|');
+ const copy=doc=>({...doc,lines:doc.lines.slice()});
+ if(year&&hasRules(year))list.push({label:'The all-year rules, as they are now',make:()=>({doc:copy(year.doc),under:year.under,name:nameOf(area)})});
+ if(area)for(const w of works.values())if(!w.area&&hasRules(w))
+  list.push({label:area.name+' in '+(nameOf(null)||'your whole grass mod')+(w.season?' ('+w.season+')':'')+', as it is now',make:()=>({...cutArea(w.doc,area),name:nameOf(null)||undefined})});
+ for(const s of opened.styles)if(s.area===area)list.push({label:s.name+(s.season?' ('+s.season+')':''),make:()=>({doc:asStyle(ruleDocument(s.text),area),name:s.name})});
+ for(const p of opened.presets)list.push({label:(area?area.name+' in ':'')+(p.name||'GrassRules')+(p.season?' ('+p.season+')':''),
+  make:()=>{const whole=ruleDocument(p.text);return area?{...cutArea(whole,area),name:p.name||undefined}:{doc:expandGrounds(whole),under:readUnderPlants(whole),name:p.name}}});
+ return list;
+}
+const asStyle=(doc,area)=>{doc.area=area;return expandGrounds(doc)};
+const where=w=>(w.area?.name||'the whole grass mod')+(w.season?' ('+w.season+')':'');
+function start({doc,under,unread,name},text){
+ if(work.dirty&&hasRules(work)&&!confirm('Replace your unexported rules for '+where(work)+'?'))return false;
+ work.doc=doc;work.dirty=false;
+ if(under!==undefined){work.under=under;el('grassUnderPlants').checked=under}
+ if(name!==undefined)names.set(placeName(work.area),name);
+ resetFilters();select(null);render();
+ const everywhere=work.area?groundGroups().get('everywhere').length:0;
+ say([text,unread?some(unread,'rule')+' for ground named by its texture file could not be placed and stayed out.':'',everywhere?'See Set for every area in the list: '+some(everywhere,'rule')+' there would change ground in other areas too.':''].filter(Boolean).join(' '));
+ return true;
+}
+el('startFrom').onchange=e=>{
+ const pick=starts()[e.target.value];e.target.value='';
+ if(pick)start(pick.make(),'Started '+where(work)+' from '+pick.label+'.');
+};
+function renderPlaces(){
+ const used=new Set([...works.values()].filter(hasRules).map(w=>placeName(w.area)));
+ el('places').replaceChildren(...[null,...grassAreas].map(area=>{
+  const name=placeName(area),b=element('button',name||'Whole grass mod');
+  b.type='button';b.setAttribute('aria-pressed',String(area===work.area));
+  if(used.has(name)){b.className='hasRules';b.title='Has rules'}
+  b.onclick=()=>{if(area!==work.area)go(area,work.season)};
+  return b;
+ }));
+ el('season').value=work.season;
+ const list=starts(),box=el('startFrom');
+ box.replaceChildren(new Option('Start from…',''),...list.map((s,i)=>new Option(s.label,i)));box.hidden=!list.length;
+ el('placeNote').textContent=work.area?'A style for '+work.area.what+'. Players pick it in the game under Which grass grows → '+work.area.name+', over any grass mod. Ground without a rule grows as their grass mod has it.'
+  :'Rules for the whole world. Only ground with a rule grows grass. Pick an area to make a style for that area alone.';
+ el('groundTitle').textContent=work.area?'Ground · '+work.area.name:'Landscape textures';
+ el('wholeFilters').hidden=el('underBox').hidden=!!work.area;
+ el('moreGroundLabel').hidden=el('spread').hidden=!work.area;
+ el('densityNote').textContent='0 leaves the ground bare. 1 uses full density. '+(work.area?'Ground without a rule grows as the grass mod has it.':'Only assigned rules grow grass.');
+}
+el('grassUnderPlants').onchange=e=>{work.under=e.target.checked;work.dirty=true;updateField()};
 function updateField(row=selected){showField(row,library)}
 function renderMix(){
  updateField();
- const info=groundIndex.get(fold(selected.key));
- el('selectedGround').textContent=info?.name||selected.key;
- el('groundInfo').textContent=info?info.group+' · '+info.key:'Custom rule · original key retained';
+ const info=groundIndex.get(fold(selected.key)),name=info?.name||selected.key,area=work.area;
+ el('selectedGround').textContent=name;
+ const about=info?info.group+' · '+info.key:'Custom rule · original key retained',group=area&&areaGroup(selected,name);
+ el('groundInfo').textContent=area?[shareOf(name)?percent(shareOf(name))+' of the area':'',areaGroups[group].note,info?.key].filter(Boolean).join(' · '):about;
+ el('keepToArea').hidden=group!=='everywhere';
+ if(area)el('keepToArea').textContent='Use this rule in '+area.name+' only';
  el('density').value=selected.density;
  el('deleteRule').disabled=selected.index===null;
  const mix=el('mix');mix.replaceChildren();
@@ -83,8 +197,27 @@ function renderMix(){
   const remove=element('button','×');remove.setAttribute('aria-label','Remove '+m.id);remove.onclick=()=>{selected.mix.splice(i,1);commit()};
   row.append(label,input,element('small',(total?100*m.weight/total:0).toFixed(0)+'%'),remove);mix.append(row);
  }
- el('mixNote').textContent=selected.mix.length?'Weights set each species’ share of the mix.':'Choose a specimen to add it to this texture.';
+ el('mixNote').textContent=selected.mix.length?'Weights set each species’ share of the mix.':area&&selected.index===null?'This ground grows as the grass mod has it. Choose a specimen to change it.':'Choose a specimen to add it to this texture.';
+ el('spreadApply').disabled=selected.index===null;
+ if(area){
+  const box=el('spreadTo'),last=box.value;
+  box.replaceChildren(new Option("all of this area's own ground",'own'),new Option('all shared ground listed','shared'),new Option('both','both'));
+  box.value=last||'own';
+ }
 }
+el('keepToArea').onclick=()=>{
+ work.doc.lines.splice(selected.index,1);selected={...selected,index:null,section:'area'};commit();
+};
+el('spreadApply').onclick=()=>{
+ const to=el('spreadTo').value,groups=groundGroups(),{density,mix}=selected,key=selected.key;
+ const listed=['own','shared'].filter(g=>to===g||to==='both').flatMap(g=>groups.get(g)).filter(e=>fold(e.row.key)!==fold(key));
+ const targets=listed.filter(e=>!/path/i.test(e.name)).map(e=>({key:e.row.key,section:e.row.section}));
+ const rows=()=>readGrounds(work.doc),same=(r,t)=>fold(r.key)===fold(t.key)&&r.section===t.section;
+ const replaced=targets.filter(t=>rows().some(r=>same(r,t)&&ruleText({...r,key:''})!==ruleText({key:'',density,mix}))).length;
+ if(replaced&&!confirm('This replaces the rules of '+some(replaced,'other texture')+'. Go on?'))return;
+ for(const t of targets)writeGround(work.doc,{key:t.key,section:t.section,index:rows().find(r=>same(r,t))?.index??null,density,mix:mix.map(m=>({...m}))});
+ work.dirty=true;select(key);render();say('Used this mix on '+some(targets.length,'more texture')+'.'+(targets.length<listed.length?' Paths were left as they are.':''));
+};
 const specimenTabs={Plant:el('plantsTab'),Grass:el('grassTab')};
 const searches={Plant:'',Grass:''},reports={Plant:'',Grass:''},positions={Plant:0,Grass:0};
 let activeKind='Plant';
@@ -123,10 +256,10 @@ function renderCards(){
   b.title=a.id;b.disabled=added;b.append(img,element('strong',a.name),element('small',added?'Added':a.kind+' · Add'));
   b.onclick=()=>{selected.mix.push({id:a.id,weight:1});commit()};cards.append(b);
  }
- const message=cards.childElementCount?'':counts[activeKind]?'No matching specimens.':plantTab?'Load your Plants folder to browse plant JSON files.':'Load your GrassLooks folder to browse grass INI files.';
+ const message=cards.childElementCount?'':counts[activeKind]?'No matching specimens.':plantTab?'Open your grass mod folder, or load a Plants folder, to browse plant JSON files.':'Open your grass mod folder, or load a GrassLooks folder, to browse grass INI files.';
  el('catalogStatus').textContent=[message,reports[activeKind]].filter(Boolean).join('\n');
 }
-function render(){renderGrounds();renderMix();renderCards()}
+function render(){renderPlaces();renderGrounds();renderMix();renderCards()}
 
 function stepDensity(direction){
  const input=el('density');
@@ -145,66 +278,99 @@ el('density').onkeydown=e=>{
 el('density').oninput=e=>{if(e.target.value&&e.target.checkValidity())updateField({...selected,density:+e.target.value})};
 el('density').onchange=e=>{if(!e.target.value||!e.target.checkValidity()){renderMix();return}selected.density=Number(e.target.value);commit()};
 
-el('deleteRule').onclick=()=>{if(selected.index===null)return;doc.lines.splice(selected.index,1);sessionKeys.add(selected.key);selected={key:selected.key,index:null,density:1,mix:[]};dirty=true;render()};
+el('deleteRule').onclick=()=>{if(selected.index===null)return;work.doc.lines.splice(selected.index,1);sessionKeys.add(selected.key);work.dirty=true;select(selected.key);render()};
 el('filterGround').oninput=renderGrounds;el('filterSpecies').oninput=renderCards;
 el('newGround').onsubmit=e=>{
  e.preventDefault();let key=el('groundKey').value.trim();
- if(!key||/[?*=;\r\n\[\]]/.test(key)||key.startsWith('#')){el('message').textContent='Use the full EditorID or plugin and FormID.';return}
+ if(!key||/[?*=;\r\n\[\]]/.test(key)||key.startsWith('#')){say('Use the full EditorID or plugin and FormID.');return}
  const matches=resolveGround(key);
- if(matches.length>1){el('message').textContent='Select the matching plugin in the list.';return}
+ if(matches.length>1){say('Select the matching plugin in the list.');return}
  key=matches[0]?.key||key;
  resetFilters();
- selected=candidates().find(r=>fold(r.key)===fold(key))||{key,index:null,density:1,mix:[]};
+ selected=candidates().find(r=>fold(r.key)===fold(key))||freshRow(key);
  sessionKeys.add(selected.key);el('groundKey').value='';el('filterGround').value='';if(selected.index===null)commit();else render();
 };
 el('importRules').onchange=async e=>{
  const file=e.target.files[0];if(!file)return;
  try{
   const data=new Uint8Array(await file.arrayBuffer());const text=new TextDecoder('utf-8',{fatal:true,ignoreBOM:true}).decode(data);
-  const next=ruleDocument(text);
-  if(!next.lines.some(l=>l.split(';')[0].trim().toLowerCase()===rulesSection))throw Error('Missing [NMN_GrassRules] section.');
-  if(dirty&&!confirm('Replace your unexported placement rules?'))return;
-  doc=expandGrounds(next);el('grassUnderPlants').checked=readUnderPlants(doc);resetFilters();dirty=false;sessionKeys.clear();landscapeCatalog.forEach(k=>sessionKeys.add(k));
-  selected=candidates()[0];el('filterGround').value='';el('message').textContent='Opened '+file.name;render();
- }catch(err){el('message').textContent=err.message}finally{e.target.value=''}
-};
-el('exportRules').onclick=()=>{
- const invalid=readGrounds(doc).find(r=>r.mix.length&&r.mix.every(m=>m.weight===0));
- if(invalid){el('message').textContent='Give at least one species a positive weight on '+invalid.key;return}
- const url=URL.createObjectURL(new Blob([exportGrounds(explicitRules(doc,el('grassUnderPlants').checked))],{type:'text/plain'}));
- const link=element('a');link.href=url;link.download='GrassRules.ini';link.click();setTimeout(()=>URL.revokeObjectURL(url),2000);
- const custom=readGrounds(doc).filter(r=>!groundIndex.has(fold(r.key))).length;
- dirty=false;el('message').textContent='Exported GrassRules.ini'+(custom?' · '+custom+' custom rules kept their original keys.':'');
-};
-async function loadFolder(input,kind){
- if(loading)return;loading=true;el('plantsFolder').disabled=el('looksFolder').disabled=true;
- const files=Array.from(input.files).filter(f=>fold(f.name).endsWith(kind==='Plant'?'.json':'.ini'));
- const seen=new Set(),errors=[];let count=0;
- try{
-  for(const file of files){
-   try{
-    let id,name,lod,texture,model,settings;
-    const text=await file.text();
-    if(kind==='Plant'){
-     const p=JSON.parse(text.replace(/^\uFEFF/,'')),issues=validate(p);
-     if(issues.length)throw Error(issues[0]);model=p;id=p.id;name=p.name||id;lod=p.variants[0].lods[0];texture=p.version===3?p.generator?.params?.texture:null;
-    }else{
-     id=file.name.slice(0,-4);if(!validLookName(id))throw Error('Unsupported grass look name.');
-     const look=parseLookIni(text,id),issues=validateLook(look);if(issues.length)throw Error(issues[0]);
-     settings=look;name=id;lod=lookClump(look,0x5bd1e995,0);
-    }
-    const key=fold(id);
-    if(seen.has(key)||library.has(key)&&library.get(key).kind!==kind)throw Error('Duplicate species identifier '+id);
-    const photo=await specimenPhoto(lod,texture);library.set(key,{id,name,kind,photo,model,settings,texture});seen.add(key);count++;
-   }catch(err){errors.push(file.name+' — '+err.message)}
+  const doc=ruleDocument(text),{name,season}=fileParts(file.name),area=styleArea(doc);
+  if(!area&&!doc.lines.some(l=>l.split(';')[0].trim().toLowerCase()===rulesSection))throw Error('Missing [NMN_GrassRules] section.');
+  if(area){
+   if(work.area!==area||work.season!==season)go(area,season);
+   start({doc:asStyle(doc,area),name},'Opened '+file.name+', a style for '+area.name+'.');
+  }else if(work.area)start({...cutArea(doc,work.area),name:name||undefined},'Took '+work.area.name+' from '+file.name+'. The other areas in it are not opened.');
+  else{
+   if(work.season!==season)go(null,season);
+   start({doc:expandGrounds(doc),under:readUnderPlants(doc),name},'Opened '+file.name+'.');
   }
- }finally{loading=false;input.value='';el('plantsFolder').disabled=el('looksFolder').disabled=false}
+ }catch(err){say(err.message)}finally{e.target.value=''}
+};
+async function loadSpecies(files,kind){
+ const seen=new Set(),errors=[];let count=0;
+ for(const file of files){
+  try{
+   let id,name,lod,texture,model,settings;
+   const text=await file.text();
+   if(kind==='Plant'){
+    const p=JSON.parse(text.replace(/^\uFEFF/,'')),issues=validate(p);
+    if(issues.length)throw Error(issues[0]);model=p;id=p.id;name=p.name||id;lod=p.variants[0].lods[0];texture=p.version===3?p.generator?.params?.texture:null;
+   }else{
+    id=file.name.slice(0,-4);if(!validLookName(id))throw Error('Unsupported grass look name.');
+    const look=parseLookIni(text,id),issues=validateLook(look);if(issues.length)throw Error(issues[0]);
+    settings=look;name=id;lod=lookClump(look,0x5bd1e995,0);
+   }
+   const key=fold(id);
+   if(seen.has(key)||library.has(key)&&library.get(key).kind!==kind)throw Error('Duplicate species identifier '+id);
+   const photo=await specimenPhoto(lod,texture);library.set(key,{id,name,kind,photo,model,settings,texture,file});seen.add(key);count++;
+  }catch(err){errors.push(file.name+' — '+err.message)}
+ }
  reports[kind]=[count+' loaded',...errors].join('\n');
  if(kind===activeKind)el('filterSpecies').value='';
  searches[kind]='';positions[kind]=0;
- selectKind(kind);el('cards').scrollTop=0;renderMix();
+ return count;
 }
+const isSpecies=(file,kind)=>fold(file.name).endsWith(kind==='Plant'?'.json':'.ini');
+async function reading(input,read){
+ if(loading)return;loading=true;
+ const inputs=['modFolder','plantsFolder','looksFolder'].map(el);inputs.forEach(i=>i.disabled=true);
+ try{await read([...input.files])}catch(err){say(err.message)}finally{loading=false;input.value='';inputs.forEach(i=>i.disabled=false)}
+}
+const loadFolder=(input,kind)=>reading(input,async files=>{
+ await loadSpecies(files.filter(f=>isSpecies(f,kind)),kind);
+ selectKind(kind);el('cards').scrollTop=0;renderMix();
+});
 el('plantsFolder').onchange=e=>loadFolder(e.target,'Plant');el('looksFolder').onchange=e=>loadFolder(e.target,'Grass');
+function modFiles(files){
+ const list=files.map(file=>({file,path:(file.webkitRelativePath||file.name).split('/')}));let root=null;
+ for(const {path} of list){
+  const at=path.findIndex((part,i)=>i<path.length-1&&/^(plants|grasslooks|areas)$/i.test(part));
+  if(at<0&&!/(^|_)grassrules(\.\w+)?\.ini$/i.test(path.at(-1)))continue;
+  const folder=path.slice(0,at<0?-1:at),mods=fold(folder.at(-1)||'')==='nmn_grasssystem';
+  if(!root||mods&&!root.mods||mods===root.mods&&folder.length<root.folder.length)root={folder,mods};
+ }
+ if(!root)return null;
+ const start=root.folder.join('/'),inside=list.filter(({path})=>path.slice(0,root.folder.length).join('/')===start).map(({file,path})=>({file,path:path.slice(root.folder.length)}));
+ const under=(folder,depth)=>inside.filter(({path})=>path.length===depth&&fold(path[0])===folder);
+ return {plants:under('plants',2).map(f=>f.file),looks:under('grasslooks',2).map(f=>f.file),styles:under('areas',3).filter(f=>/\.ini$/i.test(f.path[2])),
+  presets:inside.filter(({path})=>path.length===1&&/(^|_)grassrules(\.\w+)?\.ini$/i.test(path[0])).map(f=>f.file)};
+}
+el('modFolder').onchange=e=>reading(e.target,async files=>{
+ const mod=modFiles(files);
+ if(!mod)throw Error('No Plants, GrassLooks or Areas folder and no GrassRules.ini in there. Choose SKSE\\Plugins\\NMN_GrassSystem in your grass mod.');
+ say('Reading '+(mod.plants.length+mod.looks.length)+' plants and grasses…');
+ const plants=await loadSpecies(mod.plants.filter(f=>isSpecies(f,'Plant')),'Plant'),looks=await loadSpecies(mod.looks.filter(f=>isSpecies(f,'Grass')),'Grass');
+ opened.presets=await Promise.all(mod.presets.map(async f=>({...fileParts(f.name),text:await f.text()})));
+ const unknown=new Set();opened.styles=[];
+ for(const {file,path} of mod.styles){
+  const area=areaNamed(path[1]);
+  if(area)opened.styles.push({area,...fileParts(file.name),text:await file.text()});else unknown.add(path[1]);
+ }
+ const byName=(a,b)=>a.name.localeCompare(b.name)||a.season.localeCompare(b.season);opened.presets.sort(byName);opened.styles.sort(byName);
+ render();
+ say('Read '+plants+' plants, '+looks+' grass looks, '+opened.presets.length+' grass mods and '+opened.styles.length+' area styles.'+(opened.presets.length+opened.styles.length?' Open one with Start from.':'')
+  +(unknown.size?' This page has no area named '+[...unknown].join(', ')+'.':''));
+});
 libraryToggle('maker',el('rulesLayout'));
-window.addEventListener('beforeunload',e=>{if(dirty){e.preventDefault();e.returnValue=''}});
-render();
+window.addEventListener('beforeunload',e=>{if([...works.values()].some(w=>w.dirty)){e.preventDefault();e.returnValue=''}});
+select(selected.key);render();

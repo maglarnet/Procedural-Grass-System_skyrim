@@ -15,7 +15,7 @@
  settings('batchMotion',motionUI,{...defaults.motion,stemSway:0});
  settings('batchInstance',instanceUI,{...defaults.instance,scaleMin:1,scaleMax:1});
  settings('batchMaterial',materialUI,{foliage:1,translucency:.5,branch:.45,flutter:.25});
- for(const license of licenses)$('batchLicense').add(new Option(license,license,license===importLicense,license===importLicense));
+ const batchLicense=licensePicker($('batchLicense'),closedLicense,()=>{},importHint);
  let revision=0,rows=[],busy=false;
  const pause=()=>new Promise(resolve=>setTimeout(resolve,0));
  function allocateId(name,used){
@@ -55,8 +55,9 @@
  dialog.addEventListener('cancel',e=>{if(busy)e.preventDefault()});
  form.onsubmit=async e=>{
   e.preventDefault();if(busy||$('batchExport').disabled)return;
-  const author=$('batchAuthor').value.trim(),license=$('batchLicense').value,instance=groups.batchInstance();
+  const author=$('batchAuthor').value.trim(),license=batchLicense(),instance=groups.batchInstance();
   if(!author){status.textContent='Enter an author name.';return}
+  if(!validLicense(license)){status.textContent='Write your terms, or choose a license.';return}
   if(instance.scaleMin>instance.scaleMax){status.textContent='Minimum scale exceeds maximum scale.';return}
   const mode=$('batchUse').value,motion=groups.batchMotion(),materials=groups.batchMaterial(),height=$('batchHeight').valueAsNumber;
   const selected=rows.filter(r=>r.ready),chunks=[];let count=0,lastTexture=null,atlas=null;

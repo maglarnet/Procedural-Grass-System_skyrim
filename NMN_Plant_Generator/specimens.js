@@ -2,30 +2,30 @@
 
 const newSpecimens = {
  calla: {
-  name:'Red calla lily',
+  name:'Red calla lily',author:'NearMidnightNow',license:'CC-BY-SA-4.0',motion:{stemSway:0},
   parts:[
-   ['stem',0,{label:'Flower stalk',length:37,width:.74,curve:1.4,color:'#497647',tipColor:'#7a9554'}],
-   ['leaf',0,{label:'Basal leaves',count:4,arrangement:'ring',keepFar:2,tilt:43,curve:4,droop:.26,length:29,width:5.4,cup:.5,profile:[[.17,.92],[.36,1.24],[.8,.46]],color:'#284b38',tipColor:'#679357'}],
-   ['spathe',1,{label:'Crimson spathe',length:17.5,width:9.8,curve:1.1,tilt:17,azimuth:320,overlap:.26,lip:.82,flare:.85,color:'#790f2b',tipColor:'#e53550'}],
-   ['spadix',1,{label:'Golden spadix',length:12.6,width:1.1,tilt:14,azimuth:320,curve:.1,color:'#dc9829',tipColor:'#ffe27b'}]
+   ['stem',0,{label:'Flower stalk',length:37,width:.74,curve:1.4,color:'#384c22',tipColor:'#7a9554'}],
+   ['leaf',0,{label:'Basal leaves',arrangement:'ring',length:29,width:5.4,tilt:43,curve:4,cup:.5,droop:.26,profile:[[.17,.92],[.36,1.24],[.8,.46]],keepFar:2,color:'#30411d',tipColor:'#679357'}],
+   ['spathe',1,{label:'Crimson spathe',azimuth:320,length:17.5,width:9.8,tilt:17,curve:1.1,color:'#530b1f',tipColor:'#d2484b',lip:.82,overlap:.26,flare:.85}],
+   ['spadix',1,{label:'Golden spadix',azimuth:320,length:12.6,width:1.1,tilt:14,curve:.1,color:'#dc9829',tipColor:'#ffe27b'}]
   ]
  },
  poppy: {
-  name:'Field poppy',
+  name:'Field poppy',author:'NearMidnightNow',license:'CC-BY-SA-4.0',motion:{stiffness:2,branchAmplitude:0,flutterAmplitude:.1,flutterFrequency:2.8,foldLimitDegrees:65,stemSway:0},
   parts:[
-   ['stem',0,{label:'Wiry stem',length:43,curve:3.7,width:.37,color:'#476744'}],
-   ['leaf',1,{label:'Stem leaves',count:3,start:.17,end:.53,length:9,width:1.65,tilt:61,color:'#486b50',tipColor:'#798b5a'}],
-   ['flower',1,{label:'Scarlet corolla',arrangement:'tip',petals:4,length:10,width:6.6,curve:2.4,cup:.52,stalk:0,tilt:0,profile:[[.22,.46],[.63,1.18],[.88,1.12]],color:'#671530',tipColor:'#ff5b41'}],
-   ['head',1,{label:'Dark centre',arrangement:'tip',length:4.2,width:2.35,curve:0,tilt:0,color:'#322135',tipColor:'#685142'}]
+   ['stem',0,{label:'Wiry stem',length:43,width:1,curve:3.7,color:'#476744'}],
+   ['leaf',1,{label:'Stem leaves',start:.18,end:.9,count:7,length:12,width:1.9,tilt:61,droop:.6,color:'#486b50',tipColor:'#798b5a'}],
+   ['flower',1,{label:'Scarlet corolla',length:10,width:6.6,tilt:0,curve:2.4,cup:.52,profile:[[.22,.46],[.617,.631],[.855,.384]],petals:4,stalk:0,color:'#671530',tipColor:'#e24161'}],
+   ['head',1,{label:'Dark centre',length:4.2,width:2.35,tilt:0,curve:0,color:'#faf372',tipColor:'#9f9a33'}]
   ]
  },
  crocus: {
-  name:'Violet crocus',
+  name:'Violet crocus',author:'NearMidnightNow',license:'CC-BY-SA-4.0',motion:{stiffness:1.85,branchAmplitude:1.4,flutterFrequency:1.7,stemSway:0},instance:{scaleMin:.83,scaleMax:1.4},
   parts:[
-   ['stem',0,{label:'Short stalk',length:8,width:.58,curve:.2}],
-   ['grass',0,{label:'Narrow basal leaves',count:7,length:18,width:.55,centerTilt:12,tilt:37,curve:2,tuftRadius:1.5,color:'#385c42',tipColor:'#899c6c'}],
-   ['flower',1,{label:'Violet cup',arrangement:'tip',petals:6,length:5.8,width:2.7,curve:8,cup:.7,joined:0,stalk:0,tilt:0,profile:[[.2,.45],[.59,1],[.86,.81]],color:'#633478',tipColor:'#c49ce6'}],
-   ['spadix',1,{label:'Saffron centre',arrangement:'tip',length:9.2,width:.65,curve:0,tilt:0,color:'#e38d18',tipColor:'#ffc965'}]
+   ['stem',0,{label:'Short stalk',length:28.5,width:1.3,curve:-7}],
+   ['grass',0,{label:'Narrow basal leaves',count:7,length:30.5,width:1.65,tilt:44,curve:2,tuftRadius:0,centerTilt:12,taper:.25,color:'#385c42',tipColor:'#899c6c'}],
+   ['flower',1,{label:'Violet cup',length:5.8,width:2.7,tilt:0,curve:8,cup:.7,profile:[[.2,.45],[.59,1],[.86,.81]],stalk:0,color:'#633478',tipColor:'#c49ce6'}],
+   ['spadix',1,{label:'Saffron centre',length:9.2,width:.65,color:'#e38d18',tipColor:'#ffc965'}]
   ]
  },
  cattail: {
@@ -38,21 +38,24 @@ const newSpecimens = {
   ]
  },
  buttercup: {
-  name:'Meadow buttercup',
+  name:'Meadow buttercup',author:'NearMidnightNow',license:'CC-BY-SA-4.0',motion:{stiffness:2.35,stemSway:0},
   parts:[
-   ['stem',0,{label:'Flowering stem',length:24,curve:1.8,width:.32}],
-   ['leaf',1,{label:'Lower leaves',count:3,start:.08,end:.46,length:6,width:1.8,tilt:60,curve:1.5,color:'#447640',tipColor:'#8ead56'}],
-   ['stem',1,{label:'Forked stalks',arrangement:'tip',count:2,tilt:40,azimuth:18,length:9,width:.24,curve:.5,keepMid:2,keepFar:1}],
-   ['flower',3,{label:'Yellow flower cups',petals:5,arrangement:'tip',length:4,width:2.2,cup:.7,curve:1.5,stalk:0,tilt:8,color:'#e4a21e',tipColor:'#ffe441'}],
-   ['head',3,{label:'Pollen centres',length:1.5,width:1.05,curve:0,tilt:0,color:'#a89628',tipColor:'#e8ca3c'}]
+   ['stem',0,{label:'Flowering stem',length:24,width:.32,curve:4.5}],
+   ['leaf',1,{label:'Lower leaves',start:.08,end:.95,count:8,length:2,width:1.55,tilt:60,cup:-.5,droop:.6,twist:72,profile:[[.22,.55],[.491,.735],[.8,.55]],color:'#447640',tipColor:'#8ead56'}],
+   ['stem',1,{label:'Forked stalks',arrangement:'alternate',start:1,end:1,azimuth:18,length:1,width:.24,tilt:40,curve:0,keepMid:2,keepFar:1}],
+   ['flower',3,{label:'Yellow flower cups',length:4,width:2.2,tilt:8,curve:1.5,cup:.7,petals:5,stalk:0,color:'#e4a21e',tipColor:'#ffe441'}],
+   ['head',3,{label:'Pollen centres',length:1.5,width:1.05,tilt:0,curve:0,color:'#a89628',tipColor:'#e8ca3c'}]
   ]
  }
 };
 function collectionRecipe(key){
- const recipe=newSpecimens[key],doc=blank();doc.name=recipe.name;doc.id=recipe.name.toLowerCase().replaceAll(' ','_');
- if(recipe.habitat){doc.id=key;doc.params.variants=3}
- if(recipe.motion)Object.assign(doc.motion,recipe.motion);
+ const recipe=newSpecimens[key],doc=blank(),p=doc.params;doc.name=recipe.name;
+ doc.id=recipe.id||(recipe.habitat?key:recipe.name.toLowerCase().replaceAll(' ','_'));
+ for(const k of ['author','license'])if(recipe[k])doc[k]=recipe[k];
+ if(recipe.author)doc.credit={author:recipe.author,license:recipe.license};
+ for(const k of ['motion','instance'])Object.assign(doc[k],recipe[k]);
  for(const [kind,parent,settings] of recipe.parts)newPart(doc,kind,parent,structuredClone(settings));
+ p.nextId=Math.max(p.nextId,...p.parts.map(n=>n.id+1));
  return doc;
 }
 

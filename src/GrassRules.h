@@ -4,6 +4,7 @@
 #include <algorithm>
 #include <cstdint>
 #include <cstdlib>
+#include <iterator>
 #include <optional>
 #include <string>
 #include <string_view>
@@ -11,9 +12,10 @@
 namespace NMN::Grass {
 struct GroundTexture {std::string editorId,path,plugin;std::uint32_t local{};bool grassList{};};
 struct MixEntry {std::string look;float weight{};};
-struct GrassRule {std::string pattern;float density{};unsigned line{};std::vector<MixEntry> mix;};
-struct AreaSection {std::string title;std::vector<std::string> regions;unsigned line{};std::vector<GrassRule> rules;};
-struct BlacklistEntry {std::string pattern;unsigned line{};};
+struct GrassRule {std::string pattern;float density{};unsigned line{};std::vector<MixEntry> mix;std::string from;};
+struct AreaSection {std::string title;std::vector<std::string> regions;unsigned line{};std::vector<GrassRule> rules;std::string from;};
+struct BlacklistEntry {std::string pattern;unsigned line{};std::string from;};
+template<class T> std::string LineOf(const T& entry) {return "line "+std::to_string(entry.line)+(entry.from.empty()?std::string{}:" of "+entry.from);}
 struct FormName {std::string_view plugin;std::uint32_t local{};};
 inline std::string LowerText(std::string_view text) {
     std::string out(text);for(auto& c:out)if(c>='A'&&c<='Z')c=static_cast<char>(c+32);return out;
@@ -59,8 +61,9 @@ public:
     static constexpr std::size_t kMaxMeshRules=254;
     std::vector<BlacklistEntry> meshBlacklist;
     std::vector<std::string> problems;
+    std::vector<std::string> styleProblems;
     GrassRules()=default;
-    explicit GrassRules(std::string_view text) {
+    explicit GrassRules(std::string_view text,bool style=false) {
         if(text.starts_with("\xEF\xBB\xBF"))text.remove_prefix(3);
         enum class Section {Other,Ground,Mesh,Area,Blacklist} section=Section::Other;unsigned number=0;
         while(!text.empty()) {
@@ -83,6 +86,7 @@ public:
             if(equals==line.npos) {problems.push_back("line "+std::to_string(number)+": no '=' in \""+std::string(line)+"\"");continue;}
             const auto key=Trim(line.substr(0,equals));const auto value=Trim(line.substr(equals+1));
             const auto lowerKey=key.find('|')==key.npos?LowerText(key):std::string{};
+            if(style&&lowerKey.starts_with("nmn_")) {problems.push_back("line "+std::to_string(number)+": "+std::string(key)+" is a setting for the whole world; it belongs in the grass mod's rules file, and an area's style leaves it out");continue;}
             if(mesh&&lowerKey=="nmn_meshruleslog") {logMeshTextures=Flag(value,logMeshTextures,number);continue;}
             if(mesh&&lowerKey=="nmn_meshesfollowground") {meshesFollowGround=Flag(value,meshesFollowGround,number);continue;}
             if(mesh&&lowerKey=="nmn_citymeshesonly") {cityMeshesOnly=Flag(value,cityMeshesOnly,number);continue;}
@@ -102,6 +106,64 @@ public:
             if(mesh&&meshRules.size()>=kMaxMeshRules) {problems.push_back("line "+std::to_string(number)+": more than "+std::to_string(kMaxMeshRules)+" mesh rules; this one is left out");continue;}
             (mesh?meshRules:rules).push_back(std::move(rule));
         }
+    }
+    std::string Lay(GrassRules style,const std::string& file) {
+        auto same=[](const std::string& a,const std::string& b){return LowerText(a)==LowerText(b);};
+        for(const auto& problem:style.problems)styleProblems.push_back(file+", "+problem);
+        unsigned twice=0,areaRules=0;std::string twiceFirst;
+        auto lay=[&](std::vector<GrassRule>& own,std::size_t& laid,std::vector<GrassRule>& added) {
+            const auto before=laid;std::vector<GrassRule> kept;
+            for(auto& rule:added) {
+                rule.from=file;
+                const auto first=std::find_if(own.begin(),own.begin()+static_cast<std::ptrdiff_t>(before),[&](const GrassRule& r){return same(r.pattern,rule.pattern);});
+                if(first!=own.begin()+static_cast<std::ptrdiff_t>(before)) {if(!twice++)twiceFirst=rule.pattern+" ("+LineOf(*first)+")";continue;}
+                kept.push_back(std::move(rule));
+            }
+            own.erase(std::remove_if(own.begin()+static_cast<std::ptrdiff_t>(before),own.end(),[&](const GrassRule& r){return std::any_of(kept.begin(),kept.end(),[&](const GrassRule& k){return same(r.pattern,k.pattern);});}),own.end());
+            laid+=kept.size();
+            own.insert(own.begin()+static_cast<std::ptrdiff_t>(before),std::make_move_iterator(kept.begin()),std::make_move_iterator(kept.end()));
+            return kept.size();
+        };
+        const auto ground=lay(rules,laidRules_,style.rules),mesh=lay(meshRules,laidMeshRules_,style.meshRules);
+        if(twice)styleProblems.push_back(file+": "+std::to_string(twice)+" of its rules name what a style laid before it names already, the first "+twiceFirst+"; the earlier style's are used");
+        if(meshRules.size()>kMaxMeshRules) {
+            styleProblems.push_back(file+": more than "+std::to_string(kMaxMeshRules)+" mesh rules with the rules file's own, whose last "+std::to_string(meshRules.size()-kMaxMeshRules)+" are left out");
+            meshRules.resize(kMaxMeshRules);laidMeshRules_=std::min(laidMeshRules_,kMaxMeshRules);
+        }
+        std::string replaced;
+        for(auto& section:areas) {
+            if(!section.from.empty())continue;
+            const auto gone=std::erase_if(section.regions,[&](const std::string& name){return std::any_of(style.areas.begin(),style.areas.end(),
+                [&](const AreaSection& s){return std::any_of(s.regions.begin(),s.regions.end(),[&](const std::string& by){return Covers(by,name);});});});
+            if(!gone)continue;
+            replaced+=(replaced.empty()?"":", ")+std::string("[NMN_Area:")+section.title+"] ("+LineOf(section)+")";
+            section.title.clear();for(const auto& name:section.regions)section.title+=(section.title.empty()?"":", ")+name;
+        }
+        std::erase_if(areas,[](const AreaSection& section){return section.regions.empty();});
+        for(auto& section:style.areas) {
+            if(areas.size()>=kMaxAreas) {styleProblems.push_back(file+", line "+std::to_string(section.line)+": more than "+std::to_string(kMaxAreas)+" area sections with the rules file's own; its rules are left out");continue;}
+            section.from=file;for(auto& rule:section.rules)rule.from=file;
+            areaRules+=static_cast<unsigned>(section.rules.size());areas.push_back(std::move(section));
+        }
+        for(auto& entry:style.meshBlacklist) {entry.from=file;meshBlacklist.push_back(std::move(entry));}
+        return std::to_string(ground)+" ground rules, "+std::to_string(areaRules)+" in its area"+(mesh?", "+std::to_string(mesh)+" mesh rules":std::string{})+(replaced.empty()?std::string{}:", in place of "+replaced);
+    }
+    template<class Size> void OrderAreas(Size&& size) {
+        struct Sized {AreaSection section;double size{};};
+        std::vector<Sized> own,laid;
+        for(auto& section:areas) {const double s=size(section);(section.from.empty()?own:laid).push_back({std::move(section),s});}
+        std::stable_sort(laid.begin(),laid.end(),[](const Sized& a,const Sized& b){return a.size<b.size;});
+        areas.clear();std::size_t at=0;
+        for(auto& style:laid) {
+            auto next=at;for(auto i=at;i<own.size();++i)if(own[i].size<style.size)next=i+1;
+            while(at<next)areas.push_back(std::move(own[at++].section));
+            areas.push_back(std::move(style.section));
+        }
+        while(at<own.size())areas.push_back(std::move(own[at++].section));
+    }
+    static bool Covers(std::string_view by,std::string_view name) {
+        auto bare=[](std::string_view text){auto out=LowerText(text);if(out.starts_with("weather"))out.erase(0,7);return out;};
+        return Glob(bare(by),bare(name));
     }
     static bool AreaNames(std::string_view name,std::string_view editorId) {
         if(name.empty()||editorId.empty())return false;
@@ -126,7 +188,7 @@ public:
         for(const auto& entry:meshBlacklist)out+="skip "+LowerText(entry.pattern)+'\n';
         if(!areas.empty())out+="area blend "+std::to_string(areaBlend)+'\n';
         for(const auto& area:areas) {
-            out+="area";for(const auto& region:area.regions)out+=" "+LowerText(region);out+='\n';
+            out+=area.from.empty()?"area":"style area";for(const auto& region:area.regions)out+=" "+LowerText(region);out+='\n';
             for(const auto& rule:area.rules)add(rule,"  ");
         }
         return out;
@@ -189,13 +251,14 @@ public:
         return texture.grassList&&grassListsGrow?1.0f:0.0f;
     }
 private:
+    std::size_t laidRules_{},laidMeshRules_{};
     bool ReadRule(std::string_view line,std::string_view key,std::string_view value,bool mesh,unsigned number,GrassRule& rule) {
         const auto colon=value.find(':');
         const std::string copy(Trim(value.substr(0,colon)));char* stop{};const double density=std::strtod(copy.c_str(),&stop);
         if(key.empty()||copy.empty()||stop!=copy.c_str()+copy.size()||!(density>=0&&density<=1)) {
             problems.push_back("line "+std::to_string(number)+": \""+std::string(line)+"\" is not "+(mesh?"<texture>":"<ground>")+" = <density from 0 to 1>");return false;
         }
-        rule={std::string(key),static_cast<float>(density),number,{}};
+        rule={std::string(key),static_cast<float>(density),number,{},{}};
         if(colon!=value.npos)ReadMix(value.substr(colon+1),rule.mix,number);
         return true;
     }
@@ -203,7 +266,7 @@ private:
         auto fail=[&](const std::string& why){problems.push_back("line "+std::to_string(number)+": "+why+"; its rules are left out");return false;};
         const auto lower=LowerText(header);
         if(!lower.starts_with("[nmn_area:")||!lower.ends_with("]"))return fail("\""+std::string(header)+"\" is not [NMN_Area:<region>, <region>, ...]");
-        AreaSection area{std::string(Trim(header.substr(10,header.size()-11))),{},number,{}};
+        AreaSection area{std::string(Trim(header.substr(10,header.size()-11))),{},number,{},{}};
         std::string_view names=area.title;
         while(true) {
             const auto comma=names.find(',');const auto name=Trim(names.substr(0,comma));
@@ -229,7 +292,7 @@ private:
         if(line.find('=')!=line.npos)return fail("\""+std::string(line)+"\" in [NMN_MeshBlacklist]: a line there is a model path or Plugin.esp|FormID alone, without '='");
         if(const auto bar=line.find('|');bar!=line.npos&&(Trim(line.substr(0,bar)).empty()||!FormIdOf(line.substr(bar+1))))
             return fail("\""+std::string(line)+"\" is not Plugin.esp|FormID (the form ID in hex)");
-        meshBlacklist.push_back({std::string(line),number});
+        meshBlacklist.push_back({std::string(line),number,{}});
     }
     static std::optional<std::uint32_t> FormIdOf(std::string_view text) {
         auto id=Trim(text);

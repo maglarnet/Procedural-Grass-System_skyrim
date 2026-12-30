@@ -172,7 +172,7 @@ function viewport(canvas,onFrame,onPick){
   gl.activeTexture(gl.TEXTURE1);gl.bindTexture(gl.TEXTURE_2D,a.handle||plantTexture);gl.activeTexture(gl.TEXTURE0);
  }
  let plant,meshes=[],copies=[],last=0,time=0,elapsed=0,az=-1.35,el=.32,dist=126,target=25;
- const state={wind:.22,press:0,heading:25,playing:true,lod:'0',field:false,spacing:0,grid:true,human:false,sun:35,elevation:45,sky:'#95a0ac',variant:0,detail:1};
+ const state={wind:.22,press:0,heading:25,playing:true,lod:'0',field:false,spacing:0,grid:true,human:false,sun:35,elevation:45,sky:'#95a0ac',detail:1};
  const deg=x=>x*Math.PI/180;
  const ground=[];for(const [x,y] of [[-1,-1],[1,-1],[1,1],[-1,-1],[1,1],[-1,1]])ground.push(x*45000,y*45000,-.2,0,0,1,1,1,1,0,0,0,0,0,.5,.5,0);
  const floor=mesh(ground);
@@ -192,7 +192,7 @@ function viewport(canvas,onFrame,onPick){
  }
  function load(o){
   for(const m of meshes.flat())gl.deleteBuffer(m.b);
-  meshes=o.variants.map(v=>v.lods.map(l=>mesh(l.vertices)));plant=o;state.variant=Math.min(state.variant,meshes.length-1);
+  meshes=o.variants.map(v=>v.lods.map(l=>mesh(l.vertices)));plant=o;
   arrange();
  }
  function arrange(){
@@ -234,15 +234,15 @@ function viewport(canvas,onFrame,onPick){
   const groups=meshes.map(()=>[[],[],[]]),counts=[0,0,0];
   const submit=(vi,v)=>{const d=Math.hypot(eye[0]-v[0],eye[1]-v[1],eye[2]);if(state.lod==='auto'&&d>16000)return;
    const l=state.lod==='auto'?(d<=2500?0:d<=6500?1:2):Number(state.lod);groups[vi][l].push(...v);counts[l]++};
-  if(state.field)for(const c of copies)submit(c.vi,c.v);else submit(state.variant,[0,0,0,1,0,0,0,0]);
+  if(state.field)for(const c of copies)submit(c.vi,c.v);else submit(0,[0,0,0,1,0,0,0,0]);
   f('mode',0);groups.forEach((levels,vi)=>levels.forEach((values,l)=>{if(!values.length)return;if(owners)useFieldAsset(owners[vi]);
    gl.bindBuffer(gl.ARRAY_BUFFER,inst);gl.bufferData(gl.ARRAY_BUFFER,new Float32Array(values),gl.DYNAMIC_DRAW);const m=meshes[vi][l];bind(m.b);gl.drawArraysInstanced(gl.TRIANGLES,0,m.count,values.length/8);
   }));
   if(pendingPick&&!state.field&&plant.partRanges){
-   const vi=state.variant,l=counts.findIndex(Boolean),ranges=plant.partRanges[vi]?.[l]||[],pixel=new Uint8Array(4);
+   const l=counts.findIndex(Boolean),ranges=plant.partRanges[0]?.[l]||[],pixel=new Uint8Array(4);
    const x=Math.min(w-1,Math.max(0,Math.floor(pendingPick[0]*w))),y=Math.min(h-1,Math.max(0,Math.floor(pendingPick[1]*h)));
    gl.enable(gl.SCISSOR_TEST);gl.scissor(x,y,1,1);gl.clearColor(0,0,0,1);gl.clear(gl.COLOR_BUFFER_BIT);gl.disable(gl.DITHER);gl.depthFunc(gl.LEQUAL);
-   if(l>=0){bind(meshes[vi][l].b);ranges.forEach((r,i)=>{f('pick',i+1);gl.drawArraysInstanced(gl.TRIANGLES,r.first,r.count,1)})}
+   if(l>=0){bind(meshes[0][l].b);ranges.forEach((r,i)=>{f('pick',i+1);gl.drawArraysInstanced(gl.TRIANGLES,r.first,r.count,1)})}
    gl.readPixels(x,y,1,1,gl.RGBA,gl.UNSIGNED_BYTE,pixel);gl.enable(gl.DITHER);gl.depthFunc(gl.LESS);gl.disable(gl.SCISSOR_TEST);f('pick',-1);
    pendingPick=null;const hit=ranges[pixel[0]-1];if(hit)onPick(hit.id);
   }

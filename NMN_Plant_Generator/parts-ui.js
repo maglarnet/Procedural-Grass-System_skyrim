@@ -1,6 +1,6 @@
 "use strict";
 let selected=0,editHistory=[],saved='',lastInput=null;
-const recipes=[...Object.keys(newSpecimens),'daisy','bluebell','clover','lily','foxglove','rose'];
+const recipes=[...Object.keys(newSpecimens),'daisy','bluebell','lily','foxglove','rose'];
 function remember(key=null){
  if(key&&key===lastInput)return;
  editHistory.push({d:structuredClone(d),selected});if(editHistory.length>40)editHistory.shift();
@@ -30,7 +30,7 @@ function treeUI(){
 }
 function wireBuilder(){
  for(const [v,title] of Object.entries(partKinds))$('kind').add(new Option(title,v));
- $('newPlant').onclick=()=>mode==='look'?replaceLook(blankLook()):replaceDesign(blank());
+ $('newPlant').onclick=()=>mode==='look'?replaceLook(blankLook()):replaceDesign({...blank(),license:closedLicense});
  $('addPart').onclick=()=>{if(d.params.parts.length>=48){showStatus('The editor supports 48 part groups per plant.',true);return}
   remember();const node=newPart(d,$('kind').value,selected);selected=node.id;tab='Shape';refresh();panel();if(d.params.parts.length===1)view?.frame()};
  $('undo').onclick=()=>{const last=editHistory.pop();if(last){d=last.d;selected=last.selected;lastInput=null;applyDesign();}};
@@ -58,7 +58,7 @@ function editParts(root,group,input,range){
   const size=range(d.params,'rootScale',['Whole plant scale (%)',10,400,1]);
   if(d.params.rootScale===undefined){size.value=100;size.nextElementSibling.textContent='100'}
   note('100% restores the original size. Use Frame to fit the result in the viewport.');
-  input(d,'name','Plant name','text');input(d,'id','Plant ID','text');input(d,'seed','Design seed','number',[0,4294967295,1]);range(d.params,'variants',['Variants',1,4,1]);return;
+  input(d,'name','Plant name','text');input(d,'id','Plant ID','text');input(d,'seed','Design seed','number',[0,4294967295,1]);return;
  }
  group(partKinds[n.kind]);input(n,'label','Part name','text').maxLength=100;
  const descendants=subtree(parts,n.id),parent=input(n,'parent','Attached to','select',[[0,'Plant root'],...parts.filter(a=>!descendants.has(a.id)).map(a=>[a.id,a.label+' · '+a.id])],true);

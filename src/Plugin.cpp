@@ -37,6 +37,7 @@
 #include "GrassRules.h"
 #include "PlantFile.h"
 #include "SettingsMenu.h"
+#include "AreaStyles.h"
 #include "GrassView.h"
 #include "SunShadow.h"
 #include "SurfaceAtlas.h"
@@ -306,9 +307,12 @@ struct SettingsFiles {
     std::filesystem::path rulesFile=rulesPath;Season season{};std::string seasonWhy,preset;bool ofPreset{},ofSeason{};
     std::vector<SpeciesFile> species;
     WorkFolder work;std::filesystem::path atlasPath=surfaceAtlasPath;
+    struct Style {std::string file,text,laid;std::filesystem::path path;bool ofSeason{};};
+    std::vector<AreaChoice> areas;std::vector<Style> styles;std::vector<std::string> areaProblems;GrassRules merged;
     std::string Combined() const {
         std::string all=main+"\n; NMN look file\n"+look+"\n; NMN grass rules "+PathText(rulesFile)+"\n"+rules+"\n; NMN season "+std::string(kSeasonNames[static_cast<std::size_t>(season)])+"\n; NMN surface atlas "+atlas+" "+PathText(atlasPath);
         all+="\n; NMN work folder "+PathText(work.folder);
+        for(const auto& s:styles)all+="\n; NMN area style "+PathText(s.path)+"\n"+s.text;
         for(const auto& s:species)all+=(s.plant?"\n; NMN plant ":"\n; NMN species look ")+s.name+" "+s.stamp+" "+PathText(s.path);
         return all+"\n";
     }
@@ -339,7 +343,16 @@ SettingsFiles ReadFilesFor(std::string main,Season season,std::string why) {
     }
     files.name=chosen.Text("NMN_GrassLook");
     if(!files.name.empty()) {files.path=LookPath(files.name);if(files.path) {files.path=work.Find(*files.path);files.look=ReadText(*files.path);}}
-    for(const auto& look:GrassRules(files.rules).NamedLooks()) {
+    files.merged=GrassRules(files.rules);
+    files.areas=ReadAreaChoices(chosen.Text("NMN_AreaStyles"),files.areaProblems);
+    for(const auto& choice:files.areas) {
+        const auto folder=rulesFolder/kAreasFolder/choice.area;
+        auto found=ChooseStyleFile(choice.style,files.season,[&](const std::string& name){return ReadText(work.Find(folder/name));});
+        SettingsFiles::Style style{std::string(kAreasFolder)+"\\"+choice.area+"\\"+found.file,std::move(found.text),{},work.Find(folder/found.file),found.season};
+        if(!style.text.empty())style.laid=files.merged.Lay(GrassRules(style.text,true),style.file);
+        files.styles.push_back(std::move(style));
+    }
+    for(const auto& look:files.merged.NamedLooks()) {
         if(LowerText(look)==LowerText(files.name))continue;
         const auto name=LookPath(look);const auto path=name?work.Find(*name):std::filesystem::path{};
         auto stamp=name?FileStamp(path):std::string{"none"};
@@ -353,9 +366,10 @@ SettingsFiles ReadFilesFor(std::string main,Season season,std::string why) {
 }
 SettingsMenu::Names FindNames(const WorkFolder& work) {
     SettingsMenu::Names names;
-    auto add=[](const std::filesystem::path& folder,std::vector<std::string>& out,auto name) {
+    auto add=[](const std::filesystem::path& folder,std::vector<std::string>& out,auto name,bool folders=false) {
         std::error_code error;
         for(std::filesystem::directory_iterator it(folder,error),end;!error&&it!=end;it.increment(error)) {
+            if(std::error_code kind;folders&&!it->is_directory(kind))continue;
             const auto wide=it->path().filename().wstring();
             if(std::any_of(wide.begin(),wide.end(),[](wchar_t c){return c>126;}))continue;
             std::string file(wide.size(),' ');std::transform(wide.begin(),wide.end(),file.begin(),[](wchar_t c){return static_cast<char>(c);});
@@ -370,6 +384,14 @@ SettingsMenu::Names FindNames(const WorkFolder& work) {
     const auto preset=[](const std::string& file){return RulesPresetOf(file);};
     add(rulesFolder/"GrassLooks",names.looks,look);add(rulesFolder,names.presets,preset);
     if(work.On()) {add(work.Own(rulesFolder/"GrassLooks"),names.looks,look);add(work.Own(rulesFolder),names.presets,preset);}
+    const auto styles=rulesFolder/kAreasFolder;std::vector<std::string> areas;
+    const auto same=[](const std::string& file){return file;};const auto style=[](const std::string& file){return StyleOf(file);};
+    add(styles,areas,same,true);if(work.On())add(work.Own(styles),areas,same,true);
+    for(auto& name:areas) {
+        AreaStyles area{name,{}};
+        add(styles/name,area.styles,style);if(work.On())add(work.Own(styles/name),area.styles,style);
+        if(!area.styles.empty())names.areas.push_back(std::move(area));
+    }
     return names;
 }
 int SeasonSettingOf(const std::string& main) {return Ini(main).Integer("NMN_Season",0,0,kSeasonAlways);}
@@ -410,9 +432,10 @@ std::string lookSource="the main INI (NMN_GrassLook is not set)";
 std::string settingsFingerprint;
 bool menuOn=false;std::string menuRules;int seasonSetting=0;bool pollNow=false;
 WorkFolder workFolder;std::string menuWork,menuReloaded;bool reloadNow=false;
+std::vector<AreaChoice> areaChoices;std::string areaStylesLogged;
 double pollWorstMs=0;
 float lookTaper=0.5f;
-std::string rulesCanonical,rulesText;
+std::string rulesCanonical;GrassRules rulesInUse;bool rulesFound=false;
 struct SpeciesLook {std::string name;LookValues look;bool loaded{};bool plant{};unsigned plantIndex{};};
 std::shared_ptr<const PlantSet> plantSet;std::string plantFingerprint;std::uint64_t plantRevision{};
 PlantTextures plantTextures;
@@ -448,7 +471,7 @@ std::vector<FarLandTexture> landTextureNames;bool landTextureNamesRead{};
 std::unordered_map<std::uint64_t,float> farGroundDensity;
 std::vector<FarRegion> regionRecords;std::vector<FarAreaRules> farAreaRules;
 std::unordered_map<std::uint64_t,std::shared_ptr<const WorldAreas>> farAreaWorlds;std::vector<std::string> areaTitles;
-void BuildGroundTable(const std::string& text);
+void BuildGroundTable();
 void ResetPlacement(bool regenerate,bool spreadChanged,bool rulesChanged);
 void ReloadSettings(std::chrono::steady_clock::time_point now);
 void ApplyMeshPlantSpacing() {
@@ -535,7 +558,24 @@ void ReadSettings(const SettingsFiles& files) {
         if(lost)menuRules=fmt::format("{} was not found. {}",named?RulesFileName(files.preset,Season::None):files.preset,menuRules);
         rulesFile=files.rulesFile;rulesSeason=files.season;rulesSeasonWhy=files.seasonWhy;rulesPreset=files.preset;
     }
-    rulesCanonical=GrassRules(files.rules).Canonical();
+    {
+        std::string all;for(const auto& s:files.styles)all+=PathText(s.path)+"|"+s.laid+"\n";
+        for(const auto& problem:files.areaProblems)all+=problem+"\n";
+        if(all!=areaStylesLogged) {
+            if(all.empty())SKSE::log::info("NMN area styles: none chosen; every area grows as the rules file has it");
+            for(const auto& problem:files.areaProblems)SKSE::log::warn("NMN area styles: NMN_AreaStyles: {}",problem);
+            for(std::size_t i=0;i<files.styles.size();++i) {
+                const auto& s=files.styles[i];const auto& c=files.areas[i];
+                if(s.text.empty())SKSE::log::warn("NMN area styles: {}: '{}' was not found (or is empty, or over 1 MiB) at {}; the area grows as the rules file has it{}",c.area,c.style,PathText(s.path),
+                    files.work.On()?"":" (under MO2 a file added while the game runs is seen only after a restart, unless NMN_WorkFolder names the mod's folder)");
+                else SKSE::log::info("NMN area styles: {}: '{}', {}{}: {}",c.area,c.style,PathText(s.path),s.ofSeason?", the season's own":"",s.laid);
+            }
+            areaStylesLogged=std::move(all);
+        }
+        areaChoices=files.areas;
+    }
+    rulesInUse=files.merged;rulesFound=!files.rules.empty();
+    rulesCanonical=rulesInUse.Canonical();
     settingsFingerprint+="\n[rules]\n"+rulesCanonical;
     auto boolean=[&](const char* key,bool fallback){return settings.Boolean(key,fallback);};
     auto number=[&](const char* key,int fallback,int lo,int hi){return settings.Integer(key,fallback,lo,hi);};
@@ -859,7 +899,7 @@ void TakeMenuChanges() {
     if(!menuOn)return;
     for(const auto& c:SettingsMenu::Take()) {
         const std::string_view key=c.key;
-        if(key=="NMN_GrassLook"||key=="NMN_GrassRules") {WriteSetting(c.key,c.text);continue;}
+        if(key=="NMN_GrassLook"||key=="NMN_GrassRules"||key=="NMN_AreaStyles") {WriteSetting(c.key,c.text);continue;}
         if(key=="NMN_Reload") {reloadNow=true;continue;}
         const bool slider=key!="NMN_Enabled"&&key!="NMN_TreeCards"&&key!="NMN_Season";
         if(key=="NMN_Brightness")environment.appearance[1]=std::clamp(c.value,0.0f,4.0f);
@@ -878,7 +918,7 @@ void PollSettings() {
     TakeMenuChanges();
     const auto now=std::chrono::steady_clock::now();
     ReloadSettings(now);
-    if(menuOn)SettingsMenu::Show({enabled,treeCardsOn,environment.appearance[1],environment.rounding[2],environment.rounding[3],ambientStrength,environment.gloss[0],environment.gloss[1],environment.gloss[3],windConstants.least,bloodAmount,seasonSetting,menuRules,mainLookName,rulesPreset,menuWork,menuReloaded});
+    if(menuOn)SettingsMenu::Show({enabled,treeCardsOn,environment.appearance[1],environment.rounding[2],environment.rounding[3],ambientStrength,environment.gloss[0],environment.gloss[1],environment.gloss[3],windConstants.least,bloodAmount,seasonSetting,menuRules,mainLookName,rulesPreset,menuWork,menuReloaded,areaChoices});
 }
 void ReloadSettings(std::chrono::steady_clock::time_point now) {
     const bool forced=std::exchange(reloadNow,false);
@@ -923,7 +963,7 @@ void ReloadSettings(std::chrono::steady_clock::time_point now) {
     }
     if(settingsFingerprint==oldFingerprint) {LogLook("reloaded");SKSE::log::info("NMN INI applied: draw settings only, nothing rebuilt");return;}
     const bool rulesChanged=rulesCanonical!=oldRules||speciesCanonical!=oldSpecies||grassSeasons!=oldGrassSeasons;
-    if(rulesChanged)BuildGroundTable(files.rules);
+    if(rulesChanged)BuildGroundTable();
     const bool regenerate=rulesChanged||oldDensity.spread!=densitySettings.spread||oldDensity.spacing!=densitySettings.spacing||oldDensity.maxGenerated!=densitySettings.maxGenerated||oldDensity.edgeWidth!=densitySettings.edgeWidth||oldDensity.edgeMinScale!=densitySettings.edgeMinScale||oldVariation!=limits.edgeVariation||oldTuft.height!=densitySettings.tufts[0].height||oldTuft.units!=densitySettings.tufts[0].units||oldSizes!=speciesSizes||oldGenerate!=generateDensity||oldDiagnostic!=diagnostic||!generateDensity;
     ResetPlacement(regenerate,oldSpread!=rootSpread,rulesChanged);
     LogSettings("reloaded");SKSE::log::info("NMN INI applied: retained {} terrain-generated roots; density rebuild {}; native placement input disabled",world.RootCount(),regenerate);
@@ -1081,9 +1121,9 @@ std::unordered_map<std::uint64_t,std::shared_ptr<const WorldAreas>> BuildAreaWor
             shaped+=fmt::format("{}{}: {} cells wholly inside, {} border edges",shaped.empty()?"":"; ",worldName(slot.first),shape->CellsInside(),shape->BorderEdges());
             entry->sections[a]=std::move(shape);
         }
-        if(!regions)SKSE::log::warn("NMN grass area {} (line {}) [NMN_Area:{}]: names no region with an outline in a loaded worldspace{}, so its {} rules grow nowhere; set NMN_GrassRulesLog=1 to list the regions",
-            a+1,area.line,area.title,elsewhere?fmt::format(" ({} named without one)",elsewhere):std::string{},area.rules.size());
-        else SKSE::log::info("NMN grass area {} (line {}) [NMN_Area:{}]: {} regions ({} outline points): {}{}; {}; {} rules",a+1,area.line,area.title,regions,points,names,regions>12?", ...":"",shaped,area.rules.size());
+        if(!regions)SKSE::log::warn("NMN grass area {} ({}) [NMN_Area:{}]: names no region with an outline in a loaded worldspace{}, so its {} rules grow nowhere; set NMN_GrassRulesLog=1 to list the regions",
+            a+1,LineOf(area),area.title,elsewhere?fmt::format(" ({} named without one)",elsewhere):std::string{},area.rules.size());
+        else SKSE::log::info("NMN grass area {} ({}) [NMN_Area:{}]: {} regions ({} outline points): {}{}; {}; {} rules",a+1,LineOf(area),area.title,regions,points,names,regions>12?", ...":"",shaped,area.rules.size());
     }
     std::size_t shared=0;
     for(auto* world:handler->GetFormArray<RE::TESWorldSpace>()) {
@@ -1109,15 +1149,22 @@ void PollAreasHere(std::uint64_t worldspace,float x,float y) {
     SKSE::log::info("NMN grass areas: at {:.0f}/{:.0f} the player stands in {}",x,y,names.empty()?std::string{"none of the areas"}:names);
 }
 Season groundSeason{};std::unordered_map<std::uint32_t,std::uint32_t> groundSeasonShown;
-void BuildGroundTable(const std::string& text) {
+void BuildGroundTable() {
     const auto started=std::chrono::steady_clock::now();
-    const GrassRules rules(text);
+    auto rules=rulesInUse;
     for(const auto& problem:rules.problems)SKSE::log::warn("NMN grass rules ({}): {}",PathText(rulesFile),problem);
+    for(const auto& problem:rules.styleProblems)SKSE::log::warn("NMN area styles: {}",problem);
     if(!landTextureNamesRead) {
         FarSourceStats stats;ReadFarLandTextures(loadOrder,{},landTextureNames,stats,&regionRecords);landTextureNamesRead=true;
         SKSE::log::info("NMN grass rules: {} landscape texture records and {} regions read from {} plugins in {:.0f} ms{}",landTextureNames.size(),regionRecords.size(),stats.files,stats.milliseconds,
             stats.skippedFiles?fmt::format(" ({} skipped, first {})",stats.skippedFiles,stats.firstSkipped):std::string{});
     }
+    rules.OrderAreas([](const AreaSection& section) {
+        double size=0;
+        for(const auto& region:regionRecords)if(std::any_of(section.regions.begin(),section.regions.end(),[&](const std::string& name){return GrassRules::AreaNames(name,region.editorId);}))
+            for(const auto& outline:region.outlines)size+=OutlineSize(outline);
+        return size;
+    });
     std::unordered_map<std::string,unsigned> speciesByName;
     for(std::size_t i=0;i<speciesLooks.size();++i)speciesByName.emplace(LowerText(speciesLooks[i].name),speciesLooks[i].loaded?static_cast<unsigned>(i+1):0);
     speciesByName[LowerText(mainLookName)]=0;
@@ -1137,7 +1184,7 @@ void BuildGroundTable(const std::string& text) {
         std::size_t id=0;
         for(std::size_t m=1;m<mixes.size();++m)if(mixes[m].weight==shares.weight) {id=m;break;}
         if(!id) {
-            if(mixes.size()>=256) {SKSE::log::warn("NMN grass rules: more than 255 different mixes; line {} grows the main look",rule.line);return 0;}
+            if(mixes.size()>=256) {SKSE::log::warn("NMN grass rules: more than 255 different mixes; {} grows the main look",LineOf(rule));return 0;}
             id=mixes.size();mixes.push_back(shares);
         }
         return static_cast<std::uint8_t>(id);
@@ -1205,7 +1252,7 @@ void BuildGroundTable(const std::string& text) {
             seasonOther+=density!=own||mix!=ownMix;
             if(variantDecided<0&&own>0)seasonUnruled.try_emplace(variant.editorId.empty()?NormalizeTexturePath(variant.path):variant.editorId,texture.editorId.empty()?NormalizeTexturePath(texture.path):texture.editorId);
             shown=fmt::format(" | shown as {} in {}, so grows at {}{}",variant.editorId.empty()?NormalizeTexturePath(variant.path):variant.editorId,kSeasonNames[static_cast<std::size_t>(season.season)],density,
-                variantDecided>=0?fmt::format(" (rule '{}', line {})",rules.rules[static_cast<std::size_t>(variantDecided)].pattern,rules.rules[static_cast<std::size_t>(variantDecided)].line):std::string{});
+                variantDecided>=0?fmt::format(" (rule '{}', {})",rules.rules[static_cast<std::size_t>(variantDecided)].pattern,LineOf(rules.rules[static_cast<std::size_t>(variantDecided)])):std::string{});
         }
         growing+=density>0;thinned+=density>0&&density<1;
         table->textures[form]={density,mix};
@@ -1216,7 +1263,7 @@ void BuildGroundTable(const std::string& text) {
                 const GroundRule r{list[static_cast<std::size_t>(d)].density,areaRuleMix[a][static_cast<std::size_t>(d)]};
                 table->areaTextures[a][form]=r;shownAreas.emplace_back(static_cast<std::uint8_t>(a),r);
                 if(key) {farAreaRules[a].density[*key]=r.density;if(r.mix)farAreaRules[a].mix[*key]=r.mix;}
-                if(rules.logTextures)areaLog+=fmt::format(" | in area {} grows at {} (line {})",a+1,r.density,list[static_cast<std::size_t>(d)].line);
+                if(rules.logTextures)areaLog+=fmt::format(" | in area {} grows at {} ({})",a+1,r.density,LineOf(list[static_cast<std::size_t>(d)]));
             }
             if(const int o=rules.DecideIn(a,texture);o>=0) {
                 ownAreas.emplace_back(static_cast<std::uint8_t>(a),GroundRule{list[static_cast<std::size_t>(o)].density,areaRuleMix[a][static_cast<std::size_t>(o)]});
@@ -1235,7 +1282,7 @@ void BuildGroundTable(const std::string& text) {
         if(key) {farGroundDensity[*key]=density;if(mix)farGroundMix[*key]=mix;}
         if(rules.logTextures)SKSE::log::info("NMN ground texture: {} | {} | {}|{:06X} | grass list {} | grows at {}{}{}",texture.editorId.empty()?"(no EditorID)":texture.editorId,
             texture.path.empty()?"(no texture)":NormalizeTexturePath(texture.path),texture.plugin,texture.local,texture.grassList?"yes":"no",own,
-            decided>=0?fmt::format(" (rule '{}', line {})",rules.rules[static_cast<std::size_t>(decided)].pattern,rules.rules[static_cast<std::size_t>(decided)].line):std::string{},shown+areaLog);
+            decided>=0?fmt::format(" (rule '{}', {})",rules.rules[static_cast<std::size_t>(decided)].pattern,LineOf(rules.rules[static_cast<std::size_t>(decided)])):std::string{},shown+areaLog);
     }
     const bool seasonsOn=grassSeasons&&GetModuleHandleW(L"po3_SeasonsOfSkyrim.dll");
     if(!season.variants.empty()||season.files.lines.size()||season.unmatched)
@@ -1259,7 +1306,7 @@ void BuildGroundTable(const std::string& text) {
     if(rules.grassUnderPlants)for(std::size_t i=0;i+1<kMaxSpecies&&i<speciesLooks.size();++i)if(speciesLooks[i].loaded&&speciesLooks[i].plant)plantSpecies.set(i+1);
     table->mixes=mixes;table->patches={rules.patchUnits,rules.scatter,plantSpecies};table->meshEdge=rules.meshEdgeUnits;table->meshLeastUp=std::cos(rules.meshMaxSlope*0.017453293f);
     meshRuleNames.clear();meshRuleDensity.clear();
-    for(const auto& rule:rules.meshRules) {meshRuleNames.push_back(fmt::format("rule '{}', line {}",rule.pattern,rule.line));meshRuleDensity.push_back(rule.density);}
+    for(const auto& rule:rules.meshRules) {meshRuleNames.push_back(fmt::format("rule '{}', {}",rule.pattern,LineOf(rule)));meshRuleDensity.push_back(rule.density);}
     meshRulesWritten=meshTable.size();meshRulesFollowed=0;
     std::size_t followDropped=0;
     for(const auto& [name,ground]:followed) {
@@ -1295,7 +1342,7 @@ void BuildGroundTable(const std::string& text) {
     table->meshes=std::move(meshTable);table->listMeshTextures=rules.logMeshTextures;table->seasons=seasonsOn;
     table->cityMeshesOnly=rules.cityMeshesOnly;table->meshBlacklist=rules.meshBlacklist;
     if(!rules.meshBlacklist.empty()) {
-        std::string list;for(const auto& entry:rules.meshBlacklist)list+=fmt::format("{}'{}' (line {})",list.empty()?"":", ",entry.pattern,entry.line);
+        std::string list;for(const auto& entry:rules.meshBlacklist)list+=fmt::format("{}'{}' ({})",list.empty()?"":", ",entry.pattern,LineOf(entry));
         SKSE::log::info("NMN mesh blacklist: {} lines ([NMN_MeshBlacklist]): {}; the objects they name grow no grass on their tops, whatever their textures, and still hide the ground under them",
             rules.meshBlacklist.size(),list);
     }
@@ -1306,18 +1353,19 @@ void BuildGroundTable(const std::string& text) {
     table->areaWorlds=BuildAreaWorlds(rules);farAreaWorlds=table->areaWorlds;
     areaTitles.clear();for(const auto& area:rules.areas)areaTitles.push_back(area.title);
     areasHere=~std::uint64_t{};
-    SetGroundDensity(std::move(table));rulesText=text;
+    SetGroundDensity(std::move(table));
     SKSE::log::info("NMN grass rules: {}; {} landscape textures ({} without an EditorID), {} with grass lists; {} decided by a rule; grass grows on {} ({} thinned); ground no rule names grows {}; built in {:.1f} ms",
-        text.empty()?fmt::format("no rules file ({}), so grass grows where the game's grass lists say",PathText(rulesFile)):fmt::format("{} rules from {}",rules.rules.size(),PathText(rulesFile)),
+        (rulesFound?fmt::format("{} rules from {}",rules.rules.size(),PathText(rulesFile)):fmt::format("no rules file ({}), so grass grows where the game's grass lists say",PathText(rulesFile)))+
+            (areaChoices.empty()?"":" and the areas' own styles"),
         textures,unnamed,lists,ruled,growing,thinned,rules.grassListsGrow?"where its grass list says":"no grass (NMN_GrassListsGrow=0)",
         std::chrono::duration<double,std::milli>(std::chrono::steady_clock::now()-started).count());
     for(std::size_t i=0;i<rules.rules.size();++i)
-        SKSE::log::info("NMN grass rule {} (line {}): '{}' = {}: {} landscape textures{}{}",i+1,rules.rules[i].line,rules.rules[i].pattern,rules.rules[i].density,matched[i],
+        SKSE::log::info("NMN grass rule {} ({}): '{}' = {}: {} landscape textures{}{}",i+1,LineOf(rules.rules[i]),rules.rules[i].pattern,rules.rules[i].density,matched[i],
             matched[i]?fmt::format(" ({}{})",examples[i],matched[i]>3?", ...":""):std::string{" - matches none: check the name, or set NMN_GrassRulesLog=1 to list every texture"},
             mixText[i].empty()?std::string{}:"; grows "+mixText[i]);
     for(std::size_t a=0;a<rules.areas.size();++a)for(std::size_t i=0;i<rules.areas[a].rules.size();++i) {
         const auto& rule=rules.areas[a].rules[i];
-        SKSE::log::info("NMN grass area {} rule {} (line {}): '{}' = {}: {} landscape textures{}{}",a+1,i+1,rule.line,rule.pattern,rule.density,areaMatched[a][i],
+        SKSE::log::info("NMN grass area {} rule {} ({}): '{}' = {}: {} landscape textures{}{}",a+1,i+1,LineOf(rule),rule.pattern,rule.density,areaMatched[a][i],
             areaMatched[a][i]?fmt::format(" ({}{})",areaExamples[a][i],areaMatched[a][i]>3?", ...":""):std::string{" - matches none: check the name, or set NMN_GrassRulesLog=1 to list every texture"},
             areaMixText[a][i].empty()?std::string{}:"; grows "+areaMixText[a][i]);
     }
@@ -1329,7 +1377,7 @@ void BuildGroundTable(const std::string& text) {
             meshRulesWritten,meshRulesFollowed,rules.meshesFollowGround?" (NMN_MeshesFollowGround=1, by file name)":" (NMN_MeshesFollowGround=0)",rules.meshMaxSlope,
             rules.logMeshTextures?"; each texture met on a loaded mesh is listed once (NMN_MeshRulesLog=1)":"");
     for(std::size_t i=0;i<rules.meshRules.size();++i)
-        SKSE::log::info("NMN mesh rule {} (line {}): '{}' = {}{}",i+1,rules.meshRules[i].line,rules.meshRules[i].pattern,rules.meshRules[i].density,
+        SKSE::log::info("NMN mesh rule {} ({}): '{}' = {}{}",i+1,LineOf(rules.meshRules[i]),rules.meshRules[i].pattern,rules.meshRules[i].density,
             meshMixText[i].empty()?std::string{}:"; grows "+meshMixText[i]);
     if(!rules.meshRules.empty()&&!sceneCaptureMode)
         SKSE::log::warn("NMN mesh rules need the scene capture: NMN_SceneCapture=0 in the INI, so no grass grows on meshes");
@@ -1477,7 +1525,7 @@ void PollGroundSeason() {
     if(why.empty())return;
     if(season!=groundSeason) {pollNow=true;PollSettings();if(season==groundSeason)return;}
     SKSE::log::info("NMN seasons: {}; the grass rules' table built again and the grass placed again",why);
-    BuildGroundTable(rulesText);
+    BuildGroundTable();
     ResetPlacement(true,false,true);
 }
 void GatherBlood(float step) {
@@ -2754,7 +2802,7 @@ std::uintptr_t FindDrawAfterSetup(const char* name,std::uint64_t functionAE,std:
 void Install() {
     const auto files=ReadSettingsFiles();const auto& text=files.main;ReadSettings(files);iniReload.Loaded(files.Combined());world=World{limits};
     CaptureLoadOrder();
-    BuildGroundTable(files.rules);
+    BuildGroundTable();
     {
         grassSurvey=SurveyGrassTypes();
         int maxTypes=-1;if(auto* setting=RE::GetINISetting("iMaxGrassTypesPerTexure:Grass"))maxTypes=setting->GetInteger();

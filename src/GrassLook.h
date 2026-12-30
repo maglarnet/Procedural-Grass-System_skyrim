@@ -16,8 +16,8 @@ inline constexpr std::array<std::string_view,32> kLookKeys{
     "NMN_RootColor","NMN_TipColor","NMN_DryRootColor","NMN_DryTipColor",
     "NMN_DryGrassMix","NMN_ColorPatches","NMN_ColorVariation","NMN_RootShade","NMN_Sheen","NMN_Translucency",
     "NMN_SeedHeads","NMN_HeadLength","NMN_HeadWidth","NMN_StemWidth","NMN_HeadColor","NMN_DryHeadColor","NMN_Stiffness"};
-inline constexpr std::array<std::string_view,93> kLightKeys{
-    "NMN_GrassLook","NMN_GrassRules","NMN_WorkFolder","NMN_Curvature","NMN_CurvatureVariation","NMN_BendAtTip","NMN_Taper","NMN_TipWidth","NMN_Twist",
+inline constexpr std::array<std::string_view,94> kLightKeys{
+    "NMN_GrassLook","NMN_GrassRules","NMN_AreaStyles","NMN_WorkFolder","NMN_Curvature","NMN_CurvatureVariation","NMN_BendAtTip","NMN_Taper","NMN_TipWidth","NMN_Twist",
     "NMN_SeedHeads","NMN_HeadLength","NMN_HeadWidth","NMN_StemWidth","NMN_HeadColor","NMN_DryHeadColor","NMN_Stiffness",
     "NMN_RootColor","NMN_TipColor","NMN_DryRootColor","NMN_DryTipColor",
     "NMN_DryGrassMix","NMN_ColorPatches","NMN_ColorVariation","NMN_RootShade","NMN_Sheen","NMN_Translucency",

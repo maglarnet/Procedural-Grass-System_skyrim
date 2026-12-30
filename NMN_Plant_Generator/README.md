@@ -16,7 +16,10 @@ They make these files:
 | Plant, `<id>.json` | Plant | `Data/SKSE/Plugins/NMN_GrassSystem/Plants/` |
 | Grass look, `<name>.ini` | Grass look | `Data/SKSE/Plugins/NMN_GrassSystem/GrassLooks/` |
 | `NMN_SurfaceAtlas.dds` | Surfaces | `Data/SKSE/Plugins/NMN_GrassSystem/` |
-| `GrassRules.ini` | Grass Mod Maker | `Data/SKSE/Plugins/NMN_GrassSystem/` |
+| Grass mod, `<name>_GrassRules.ini` | Grass Mod Maker | `Data/SKSE/Plugins/NMN_GrassSystem/` |
+| Area style, `<name>.ini` | Grass Mod Maker | `Data/SKSE/Plugins/NMN_GrassSystem/Areas/<area>/` |
+
+The Grass Mod Maker can also pack its files into a mod zip, with every file already in its folder.
 
 Plants are flowers, ferns, reeds and imported meshes. Grass looks are the mod's own generated grass. For grass, use a look: it costs less than a plant and keeps the mod's trampling, wind and distance detail.
 
@@ -25,8 +28,8 @@ Plants are flowers, ferns, reeds and imported meshes. Grass looks are the mod's 
 1. In the header choose **Plant** or **Grass look**, then click a design in the specimen library.
 2. Change it in the inspector on the right. Press **Field** to see many of them together.
 3. Give it a name in **File** and press **Export**. Put the file in the folder shown in the table above.
-4. Open **Grass Mod Maker**, load your **Plants** and **GrassLooks** folders, pick a landscape texture, and click the plants and looks that should grow on it.
-5. Press **Export GrassRules.ini** and put that file in the mod's folder too.
+4. Open **Grass Mod Maker** and press **Open grass mod folder**. Pick an area or the whole grass mod, click a landscape texture, and click the plants and looks that should grow on it.
+5. Press **Export**, download the mod zip and install it with your mod manager.
 
 Export before you close the browser. Nothing is saved on its own.
 
@@ -35,7 +38,7 @@ Export before you close the browser. Nothing is saved on its own.
 - **Specimen library:** the starting designs. **Habitat** filters them. **Hide library** gives the space to the preview, and **Show library** brings it back. Both pages have this button, and your browser remembers the choice.
 - **Preview:** drag to orbit and scroll to zoom. **Frame** resets the camera. **Single** shows one plant or clump. **Field** shows 256 plants, or 2,304 clumps of a grass look.
 - **Wind** and **Press** under the preview test how the design bends in the wind and underfoot.
-- **Viewport** tab: detail level, variant, a 128-unit figure for scale, the grid, field spacing, the sun and the sky. These change the preview only. For **Field spacing**, 0 is automatic.
+- **Viewport** tab: detail level, a 128-unit figure for scale, the grid, field spacing, the sun and the sky. These change the preview only. For **Field spacing**, 0 is automatic.
 - **Dark mode** switches both pages between dark and light.
 
 ## Grass looks
@@ -50,7 +53,7 @@ Choose **Grass look** in the header. The preview builds the clumps with the mod'
 
 ### Tufts
 
-Tufts are patches of taller grass beside patches of shorter grass, instead of one even height. Press **Field** and raise **Tuft height** under Clumps. **Tuft width** is the size of one tuft in units. 0.5 at 200 units gives clear mounds and dips, and widths much under 150 blur together.
+Tufts are patches of taller grass beside patches of shorter grass, instead of one even height. Press **Field** and raise **Tuft height** under Clumps. **Tuft width** is the size of one tuft in units. 0.5 at 200 units gives clear mounds and dips, and widths much under 150 blur together. **Meadow**, its three dry versions, **Steppe** and **DryStalks** start with tufts.
 
 **Save tufts in this look** decides what the file holds:
 
@@ -69,7 +72,7 @@ A split look is exported as a plant JSON, not an INI, so it costs more than othe
 
 Choose **Plant** in the header and start from a specimen, or build your own:
 
-1. Click **New plant**. Select **Plant root** in the parts tree and set the name, plant ID, seed and number of variants. The ID is the plant's file name and the name you use in the rules.
+1. Click **New plant**. Select **Plant root** in the parts tree and set the name, plant ID and seed. The ID is the plant's file name and the name you use in the rules.
 2. Choose **Stem / branch** beside **Grow from selection** and press **Add part**. Set its length and curve.
 3. With the stem selected, add a **Leaf group**. Set the count, the arrangement, and where along the stem it starts and ends. Drag the three upper outline handles to shape the leaf.
 4. Select the stem again and add a **Flower group**.
@@ -96,11 +99,11 @@ To edit, select a part in the tree or click it in **Single** view. **Duplicate b
 
 **Field variation** gives each copy its own scale, tilt, hue and brightness.
 
-The mod draws a plant at three levels of detail: near, from 2,500 units, and from 6,500 units. The meters under the preview show the triangles of the most expensive variant against the limits of 1,000, 250 and 63. If a plant is over, lower its counts. **LOD priority** sets which repeated parts survive at a distance, and **LOD 1 copies** and **LOD 2 copies** set the number yourself. Check the result with **Detail level** in the Viewport tab.
+The mod draws a plant at three levels of detail: near, from 2,500 units, and from 6,500 units. The meters under the preview show the plant's triangles at each level against the limits of 1,000, 250 and 63. If a plant is over, lower its counts. **LOD priority** sets which repeated parts survive at a distance, and **LOD 1 copies** and **LOD 2 copies** set the number yourself. Check the result with **Detail level** in the Viewport tab.
 
 ### Export and reopen
 
-Set the ID, name, author and design licence in **File** and press **Export plant**. The file keeps the editable design, so **Import** opens it again. If something is wrong, the page says what and does not export.
+Set the ID, name, author and design licence in **File** and press **Export plant**. The file keeps the editable design, so **Import** opens it again. See [Licence](#licence) for what the licences mean. If something is wrong, the page says what and does not export.
 
 ## Import a mesh
 
@@ -111,7 +114,7 @@ Set the ID, name, author and design licence in **File** and press **Export plant
 1. Choose the NIF under **Geometry**.
 2. Under **NIF texture folder** choose the mod's `textures` folder. The page finds the texture the NIF names. For textures inside a BSA, extract the DDS first, or choose the file under **Texture override**.
 3. Leave **Use the texture** on **Draw it in game**. The plant then keeps the texture's cut-out outline, and its normal map if it is a complex grass texture. The plant file holds only the texture's path, so the texture must be installed in the game.
-4. Choose the design licence and press **Import plant**.
+4. Choose the design licence and press **Import plant**. It starts at **All rights reserved**.
 
 Under **Shape** you can change the plant's height, the texture path and the **Alpha cut-out**. 0.5 is the usual cut-out.
 
@@ -131,7 +134,7 @@ Thin petals and stems shrink away when a mesh is simplified, so a field of the p
 
 ### Many NIFs at once
 
-**Batch NIF export** converts a folder. Choose the NIF folder and the texture folder, set the author, licence, motion and variation, and press **Export all**. You get `NMN_Batch_Plants.zip` with the plants already in the mod's folder structure. **File results** lists what was skipped and why.
+**Batch NIF export** converts a folder. Choose the NIF folder and the texture folder, set the author, licence, motion and variation (the licence covers every plant in the batch), and press **Export all**. You get `NMN_Batch_Plants.zip` with the plants already in the mod's folder structure. **File results** lists what was skipped and why.
 
 ## Surfaces
 
@@ -141,22 +144,67 @@ Thin petals and stems shrink away when a mesh is simplified, so a field of the p
 
 ## Grass Mod Maker
 
-1. Press **Load Plants folder** and **Load GrassLooks folder** so the page can show your designs.
-2. Find a landscape texture on the left, by name, area, plugin or FormID. The page knows the game's own textures. **Scan game plugins** adds those of the plugins you select in your Data folder. The files are only read, on your computer.
-3. Click specimens to add them to the texture. Weights are shares: weights of 3 and 1 give 75% and 25%.
-4. **Clump density** is the share of the ground that grows: 1 is full, 0 leaves it bare.
-5. **Export GrassRules.ini**.
+It makes two kinds of mod:
 
-The live field shows the mix on 2,304 clumps. **Expand** fills the window, and **Hide library** gives the field more room. Wind, spacing, grid and **Reseed** change the preview only. The layout is an approximation: the terrain, the patches and the exact places differ in game, and a very small share may not appear.
+- **An area style** changes the grass of one area, such as a red Fall Forest or a flowery Tundra. Players pick it for that area in the in-game menu and keep their grass mod everywhere else. This needs NMN Grass System 0.2.65 or later.
+- **A whole grass mod** decides the grass of the whole world.
 
-**Import GrassRules.ini** opens an existing file. Its comments, settings and mesh rules are kept. **Clear texture rule** removes a texture's rule.
+### Make a style for one area
 
-Things to know:
+1. Press **Open grass mod folder** and choose `SKSE\Plugins\NMN_GrassSystem` in your grass mod. The page now shows its plants and grasses.
+2. Click an area at the top, such as **Tundra**. To begin from grass that is already there, choose it in **Start from**: a style of that area, or that area taken out of a whole grass mod.
+3. Click a landscape texture on the left, then the plants and grasses that should grow on it. The number under a texture is how much of the area it covers, so begin with the largest.
+4. To repeat a mix, use **Use this mix on** below it. It copies the mix to the area's own ground, the shared ground, or both. Paths are left as they are.
+5. Press **Export**, type a name and press **Download mod (.zip)**. Install the zip with your mod manager.
+6. In the game, open NMN Grass System → **Which grass grows** and pick your style in the area's list.
 
-- A rule applies wherever the texture is used. The areas in the list only say where it is typical.
-- Exported files set `NMN_GrassListsGrow=0`, so only ground with a rule grows grass.
-- **grass mixes with plants** also grows the mix's grass under its plants.
-- Folders and scans last until you close the page. Load them again next time.
+The page puts each rule where it belongs in the file. The list shows what that means for each texture:
+
+| Group | Where a mix grows |
+| --- | --- |
+| This area's own ground | Wherever that ground is painted, also a little past the area's border |
+| Shared ground, such as field grass, rocks and dirt | In this area only |
+| Other areas' ground found here, such as snow in the tundra | In this area only |
+
+Ground without a rule grows as the player's grass mod has it. For bare ground, set **Clump density** to 0. **Show every landscape texture** lists the rest.
+
+You can work on several areas at once. A dot marks each area that has rules, and nothing is lost when you change area. **Export** can put them all in one zip.
+
+The volcanic tundra lies inside the pine forest. If a player picks only your Pine Forest style, its shared ground can also show in the volcanic tundra, so consider making a style for both.
+
+### Make a whole grass mod
+
+Click **Whole grass mod** and work the same way, texture by texture. A rule then applies wherever the texture is used, and only ground with a rule grows grass. **grass mixes with plants** also grows the mix's grass under its plants.
+
+### Seasons
+
+**Season** makes a separate file for winter, spring, summer or autumn. That file replaces the all-year one in its season, so begin with **Start from → The all-year rules**. Export the all-year file too, for the other seasons.
+
+### What the zip holds
+
+The export window lists every file and its folder before you save. Besides the rules it packs the plants and grass looks they use, taken from the folder you opened. It also tells you about:
+
+- **Plants and grasses that come with NMN Grass System.** They are not packed, because every player has them. If you changed one, save it under a new name in the Plant Generator and use that.
+- **Plants it cannot find.** Open the folder that has them, then export again.
+- **Plants that are not free to share.** If they are not yours, ask their author, or untick **Pack the plants and grasses it uses** and tell players which mods they need.
+- **Textures from other mods.** The zip never holds them. Tell players which mod they need.
+- **A name that is already taken** in the folder you opened. Your file would take the place of the other one.
+
+**INI only** saves the rules file alone and tells you which folder it goes in.
+
+### Mixes and the live field
+
+- Weights are shares: weights of 3 and 1 give 75% and 25%.
+- **Clump density** is the share of the ground that grows: 1 is full, 0 leaves it bare.
+- **Clear texture rule** removes a texture's rule.
+- The live field shows the mix on 2,304 clumps. **Expand** fills the window, and **Hide library** gives the field more room. Wind, spacing, grid and **Reseed** change the preview only. The terrain, the patches and the exact places differ in game, and a very small share may not appear.
+
+### Other files and textures
+
+- **Open rules file** opens one INI. An area style opens in its own area. A whole grass mod opens as it is, or gives only the area you are working on. Comments, settings and mesh rules are kept when you open a whole grass mod.
+- **Load Plants folder** and **Load GrassLooks folder** add plants and looks from other places.
+- **Scan game plugins** adds the landscape textures of the plugins you select in your Data folder. The files are only read, on your computer.
+- Folders, scans and unexported rules last until you close the page.
 
 You can also write rules by hand:
 
@@ -168,10 +216,31 @@ Skyrim.esm|0x013428 = 1.0 : Meadow 80, DryStalks 12, field_poppy 5, MyLook 3
 Skyrim.esm|0x0132E9 = 0.3 : Reeds 60, marsh_cattail 40
 ```
 
+For an area style, put the area's own ground under `[NMN_GrassRules]` and shared ground under `[NMN_Area:Tundra]`, with the game's name for the area.
+
 A plant goes by its ID, a look by its file name. If they share a name, the look wins. To grow one look everywhere, set `NMN_GrassLook=<name>` in `NMN_GrassSystem.ini`.
 
 ## Licence
 
 The generator is licensed under GPL-3.0-only, like NMN Grass System. It includes [fflate](https://github.com/101arrowz/fflate) under the MIT licence (`vendor/fflate-LICENSE.txt`).
 
-Each plant you export carries the design licence you choose. For a mesh you import, make sure its author allows that.
+That licence covers the generator itself. The plants and looks you make with it are yours, and you decide what others may do with them.
+
+### The licence of your plants
+
+A plant file carries its author and its licence, set in **File**, in the import window, or for a whole batch:
+
+| Choice | What others may do |
+| --- | --- |
+| **All rights reserved (closed)** | Nothing without asking you first |
+| CC0-1.0 | Anything, without credit |
+| CC-BY-4.0 | Anything, if they credit you |
+| CC-BY-SA-4.0 | Anything, if they credit you and put the same licence on their version |
+| GPL-3.0-only | Anything, if their version stays under the GPL |
+| MIT, Apache-2.0 | Anything, if they keep your licence notice |
+| **Your own terms** | What you write, up to 200 characters, such as "Ask me on Nexus before you use this" |
+
+- Imported meshes, new plants and new looks start at **All rights reserved**, so nothing is given away unless you choose it.
+- For a mesh by someone else, put their name in **Author** and choose what they allow. Closed does not give you permission to share their work.
+- The licence is a notice, not a lock. The game draws the plant either way, and anyone who has the file can open it.
+- Some specimens are by an author under CC-BY-SA-4.0. **File** says so. If you share a changed version, credit them and keep that licence. The other plant specimens are CC0.

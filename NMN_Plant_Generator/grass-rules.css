@@ -44,3 +44,31 @@
  .rulesLayout.libraryHidden{grid-template-columns:minmax(210px,.6fr) minmax(330px,2fr)}
  .libraryHidden .fieldBox:not(.largeField) .fieldStage{height:clamp(240px,58vh,760px)}
 }
+
+.steps{display:flex;flex-wrap:wrap;gap:6px 26px;margin:0 0 16px;padding-left:18px;font-size:13px;line-height:1.5}
+.steps li{padding-left:2px}
+.workbar{margin-bottom:12px}
+#places{display:flex;flex-wrap:wrap;gap:6px}
+#places button{border-radius:18px;padding:7px 14px}
+#places button[aria-pressed=true]{background:#344f3c;color:#fff;border-color:#344f3c}
+#places .hasRules::after{content:"";display:inline-block;width:7px;height:7px;border-radius:50%;background:#c58236;margin-left:8px;vertical-align:1px}
+.workTools{display:flex;flex-wrap:wrap;align-items:center;gap:8px 16px;margin-top:10px;font-size:13px}
+.workTools select{padding:6px 8px;max-width:100%}
+#placeNote{margin:8px 0 0}
+#message{margin:0 0 12px;min-height:1.3em}
+.moreGround{display:flex;align-items:center;gap:8px;font-size:13px;margin:10px 0;cursor:pointer}
+#grounds .note{margin:0 0 4px;padding:0 13px}
+#keepToArea{margin:4px 0 8px}
+#spread{display:flex;flex-wrap:wrap;align-items:center;gap:8px;margin:4px 0 14px;font-size:13px}
+#spread label{display:flex;flex-wrap:wrap;align-items:center;gap:8px}
+#spread select{padding:6px;max-width:100%}
+[hidden]{display:none!important}
+#exportDialog{width:min(640px,94vw);max-height:90vh;overflow:auto;border:1px solid #acb6a0;border-radius:9px;padding:20px;background:#fafaf4;color:#293b31}
+#exportDialog::backdrop{background:#19251dc0}
+#exportDialog h3{margin:14px 0 6px}
+#exportRows>div{display:flex;align-items:center;justify-content:space-between;gap:12px;margin:8px 0}
+#exportRows input:not([type=checkbox]){padding:7px;width:min(300px,55%)}
+.packLabel{display:block;margin:12px 0}
+#exportFiles{font:12px/1.6 Consolas,monospace;margin:0;padding:8px 8px 8px 26px;max-height:190px;overflow:auto;overflow-wrap:anywhere;border:1px solid #c5c9b9;border-radius:6px}
+#exportNotes{white-space:pre-line;overflow-wrap:anywhere}
+#exportDialog .actions{justify-content:flex-end;margin-top:12px}

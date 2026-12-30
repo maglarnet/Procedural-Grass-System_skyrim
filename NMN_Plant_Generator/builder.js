@@ -32,16 +32,11 @@ function sampleRecipe(type){
   return doc;
  }
  const d=blank(),addP=(k,parent,opts)=>newPart(d,k,parent?.id||0,opts);
- const names={daisy:'Meadow daisy',bluebell:'Woodland bluebell',fern:'Lady fern',clover:'White clover',reed:'Marsh reed',lily:'Copper lily',foxglove:'Purple foxglove',grass:'Flowering fescue'};
+ const names={daisy:'Meadow daisy',bluebell:'Woodland bluebell',fern:'Lady fern',reed:'Marsh reed',lily:'Copper lily',foxglove:'Purple foxglove',grass:'Flowering fescue'};
  d.name=names[type];d.id=d.name.toLowerCase().replaceAll(' ','_');
  if(type==='fern'){
   const s=addP('stem',null,{label:'Arching fronds',keepMid:3,keepFar:2,retention:'high',count:3,tilt:44,length:34,curve:6,width:.35,arrangement:'ring'});
   addP('leaf',s,{label:'Paired pinnae',keepMid:4,keepFar:4,count:6,arrangement:'opposite',length:8,width:1.5,tilt:65,curve:1});return d;
- }
- if(type==='clover'){
-  Object.assign(d.motion,{windScale:0,pressSquash:.85});
-  const s=addP('stem',null,{label:'Clover stalks',keepMid:3,keepFar:3,count:3,arrangement:'ring',tilt:42,length:17,width:.27});
-  addP('leaf',s,{label:'Three leaflets',keepMid:3,keepFar:3,count:3,arrangement:'tip',length:5,width:2.9,tilt:72,profile:[[.2,.35],[.64,1],[.88,.85]]});return d;
  }
  if(type==='grass'||type==='reed'){
   addP('grass',null,{label:'Basal blades',keepFar:5,length:type==='reed'?55:31,count:type==='reed'?7:13,tilt:66,curve:type==='reed'?8:6});
@@ -140,7 +135,8 @@ function axes(z){
 function along(basis,angle){return add(mul(basis[0],Math.cos(angle)),mul(basis[1],Math.sin(angle)))}
 function checkRecipe(p){
  if(p?.rootScale!==undefined&&(!Number.isInteger(p.rootScale)||p.rootScale<10||p.rootScale>400))throw Error('Whole plant scale must be 10–400%.');
- if(p?.type!=='assembly'||!Array.isArray(p.parts)||p.parts.length>48||!Number.isInteger(p.variants)||p.variants<1||p.variants>4)throw Error('Use up to 48 groups and one to four variants.');
+ if(p?.type!=='assembly'||!Array.isArray(p.parts)||p.parts.length>48)throw Error('Use up to 48 groups.');
+ if(!Number.isInteger(p.variants)||p.variants<1||p.variants>4)throw Error('Invalid number of shapes.');
  const parents=new Map(),ids=new Set([0]);let expanded=0,estimatedTriangles=0;
  for(const n of p.parts){
   if(!n||!Object.hasOwn(partKinds,n.kind)||!Number.isSafeInteger(n.id)||n.id<=0||n.id>=2**31||ids.has(n.id)||!ids.has(n.parent))throw Error('Each part needs a unique ID and an earlier parent.');
@@ -158,7 +154,7 @@ function checkRecipe(p){
   if(n.surface!==undefined&&!(Number.isInteger(n.surface)&&n.surface>=-1&&n.surface<surfaceSlots))throw Error('Check the surface of '+n.label+'.');
   const copies=(parents.get(n.parent)||1)*n.count;expanded+=copies;if(expanded>512)throw Error('More than 512 organs. Reduce a parent or child count.');
   estimatedTriangles+=copies*({stem:18,spathe:96,spadix:49,head:n.plume?10+2*n.sprays*(1+n.spikelets):10,grass:8,leaf:8,flower:n.layered?n.petals*n.layers*8+1:n.petals*11+1}[n.kind]);
-  if(estimatedTriangles*p.variants>10000)throw Error('This assembly exceeds the live preview capacity. Reduce repeated groups or variants.');
+  if(estimatedTriangles*p.variants>10000)throw Error('This assembly exceeds the live preview capacity. Reduce repeated groups.');
   parents.set(n.id,copies);ids.add(n.id);
  }
  if(!Number.isSafeInteger(p.nextId)||p.nextId<=Math.max(...ids)||p.nextId>=2**31)throw Error('Invalid next part ID.');

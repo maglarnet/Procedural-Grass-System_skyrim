@@ -170,17 +170,17 @@ function validate(o){
  if(!textured&&o.texture!==undefined)bad('Only an NMN_Plant 3 file carries a texture.');
  if(typeof o.id!=='string'||!/^[a-z0-9_]{1,40}$/.test(o.id))bad('Use 1–40 lowercase letters, digits or underscores for the plant ID.');
  for(const k of ['name','author','license'])if(typeof o[k]!=='string')bad('Supply text for '+k+'.');
- if(!o.license?.length)bad('Choose a design license.');
+ if(!o.license?.length)bad('Choose a design license, or write your terms.');
  for(const [key,ranges] of [['motion',motionRanges],['instance',instanceRanges]])for(const [k,[a,b]] of Object.entries(ranges))if(!inRange(o[key]?.[k],a,b))bad('Check '+key+' / '+k+'.');
  if(o.motion?.windScale!==undefined&&!inRange(o.motion.windScale,0,1))bad('Invalid wind response.');
  if(o.motion?.pressSquash!==undefined&&!inRange(o.motion.pressSquash,0,.95))bad('Invalid squash amount.');
  if(o.instance?.scaleMin>o.instance?.scaleMax)bad('Minimum scale exceeds maximum scale.');
  if(!/^#[0-9a-f]{6}$/i.test(o.far?.color)||!inRange(o.far?.coverage,0,1))bad('Invalid far colour or coverage.');
- if(!Array.isArray(o.variants)||!inRange(o.variants.length,1,4))return [...errors,'Choose one to four variants.'];
+ if(!Array.isArray(o.variants)||!inRange(o.variants.length,1,4))return [...errors,'A plant file holds one to four shapes.'];
  o.variants.forEach((variant,vi)=>{
-  if(!Array.isArray(variant?.lods)||variant.lods.length!==3){bad('Every variant needs three LODs.');return}
+  if(!Array.isArray(variant?.lods)||variant.lods.length!==3){bad('Every shape needs three LODs.');return}
   variant.lods.forEach((lod,l)=>{
-   const tag='Variant '+(vi+1)+', LOD '+l+' — ',v=lod?.vertices;
+   const tag=(o.variants.length>1?'Shape '+(vi+1)+', ':'')+'LOD '+l+' — ',v=lod?.vertices;
    if(lod?.stride!==stride||!Array.isArray(v)||!v.length||v.length%(3*stride)){bad(tag+'expected whole '+stride+'-value triangles.');return}
    if(v.length/(3*stride)>limits[l])bad(tag+'reduce leaves or crown count to fit '+limits[l]+' triangles.');
    if(!v.every(Number.isFinite)){bad(tag+'contains a non-finite coordinate or attribute.');return}

@@ -10,11 +10,13 @@ function scheduleAtlas(slot,after){
 }
 function asVersion1(variants){return variants.map(v=>({lods:v.lods.map(l=>{const out=[];for(let i=0;i<l.vertices.length;i+=vertexSize)out.push(...l.vertices.slice(i,i+14));return {stride:14,vertices:out}})}))}
 const sameGeometry=(built,o)=>JSON.stringify(o.version===1?asVersion1(built):built)===JSON.stringify(o.variants);
-const specs={height:['Stem height',8,180,1],spread:['Spread',3,60,.5],curve:['Stem curve',0,.6,.01],leaves:['Leaf count',1,16,1],parts:['Crown count',1,24,1],variants:['Variants',1,4,1]};
+const specs={height:['Stem height',8,180,1],spread:['Spread',3,60,.5],curve:['Stem curve',0,.6,.01],leaves:['Leaf count',1,16,1],parts:['Crown count',1,24,1],variants:['Shapes',1,4,1]};
 const motionUI={stemSway:['Stem sway',0,15,.1],stiffness:['Stiffness',.05,4,.05],branchAmplitude:['Branch sway',0,15,.1],flutterAmplitude:['Edge flutter',0,5,.05],flutterFrequency:['Motion rate (Hz)',.5,15,.1],foldLimitDegrees:['Fold limit (°)',0,85,1]};
 const instanceUI={scaleMin:['Minimum scale',.1,3,.01],scaleMax:['Maximum scale',.1,3,.01],tiltMaxDegrees:['Tilt limit (°)',0,45,1],hueJitter:['Hue jitter',0,1,.01],valueJitter:['Value jitter',0,1,.01]};
-const importLicense='CC-BY-SA-4.0';
-const licenses=['CC0-1.0','CC-BY-4.0','CC-BY-SA-4.0','GPL-3.0-only','MIT','Apache-2.0'];
+function licenseRow(input,obj){
+ const select=input({license:''},'license','Design license','select',[],true);
+ licensePicker(select,obj.license,(text,field)=>{if(mode==='plant'&&d.params.type==='assembly')remember(field);obj.license=text;refresh()});
+}
 function showStatus(msg='',error=false){$('status').textContent=[viewError,...errors,msg].filter(Boolean).join('\n');$('status').className='feedback'+(error||errors.length||viewError?' error':'')}
 function refresh(){
  const asLook=mode==='look'||(mode==='surface'&&surfacePreview==='look');
@@ -100,7 +102,7 @@ function panel(){
   group('Export details');input(look,'name','Look name','text');
   const n=document.createElement('p');n.className='note';
   if(look.splitHeads){
-   input(look,'author','Author','text');input(look,'license','Design license','select',licenses.map(v=>[v,v]));
+   input(look,'author','Author','text');licenseRow(input,look);
    n.textContent='Save the JSON in Data/SKSE/Plugins/NMN_GrassSystem/Plants/. Use its filename without .json in GrassRules.ini. Import the JSON here to edit the split again.';
   }else n.textContent='Exports '+look.name+'.ini. Place it in Data/SKSE/Plugins/NMN_GrassSystem/GrassLooks/, then grow it everywhere with NMN_GrassLook='+look.name+' in NMN_GrassSystem.ini, or on chosen ground with a rule such as Skyrim.esm|0x024E30 = 1.0 : '+look.name+' 60, Meadow 40 in GrassRules.ini.';
   root.append(n);
@@ -112,7 +114,7 @@ function panel(){
   range(p,'parts',[{daisy:'Petal count',fern:'Frond count',clover:'Stalk count',bluebell:'Bell count',reed:'Seed heads'}[p.type],...specs.parts.slice(1)]);
   input(p,'showLeaves','Show leaves','checkbox');if(p.type!=='fern')input(p,'showCrown',p.type==='clover'?'Leaf clusters':'Flower / seed heads','checkbox');
   group('Palette');input(p,'green','Stem & leaves','color');input(p,'bloom',p.type==='fern'||p.type==='clover'?'Leaf colour':'Flower colour','color');if(!['fern','clover'].includes(p.type))input(p,'accent','Accent colour','color');
-  group('Generation');input(d,'seed','Seed','number',[0,4294967295,1]);range(p,'variants',specs.variants);
+  group('Generation');input(d,'seed','Seed','number',[0,4294967295,1]);
  }else if(tab==='Motion'){
   group('Wind');
   const wind=range(d.motion,'windScale',['Wind response',0,1,.05]);
@@ -136,14 +138,15 @@ function panel(){
   group('Field variation');for(const [k,s] of Object.entries(instanceUI))range(d.instance,k,s);
  }else if(tab==='Viewport'){
   group('Viewport');input(q,'lod','Detail level','select',[['0','LOD 0 · near'],['1','LOD 1 · mid'],['2','LOD 2 · far'],['auto','Auto · camera distance']],true);
-  range(q,'variant',['Variant index',0,mode==='look'?2:p.variants-1,1],true);input(q,'human','128-unit figure','checkbox',[],true);input(q,'grid','10-unit grid','checkbox',[],true);
+  input(q,'human','128-unit figure','checkbox',[],true);input(q,'grid','10-unit grid','checkbox',[],true);
   const spacing=range(q,'spacing',['Field spacing (0 auto)',0,100,1],true);
   spacing.title='Preview only, in units between clumps. Zero restores automatic spacing.';
   spacing.addEventListener('input',()=>{view?.arrange();if(q.field)view?.frame()});
   group('Light & wind');range(q,'heading',['Wind bearing (°)',0,360,1],true);range(q,'sun',['Sun bearing (°)',0,360,1],true);range(q,'elevation',['Sun elevation (°)',0,90,1],true);input(q,'sky','Sky colour','color',[],true);
   const note=document.createElement('p');note.className='note';note.textContent='Drag to orbit. Scroll to zoom. Auto switches at 2,500 and 6,500 units and fades to ground tint beyond 16,000.';root.append(note);
  }else{
-  group('Export details');for(const [k,n] of [['id','Plant ID'],['name','Display name'],['author','Author']])input(d,k,n,'text');input(d,'license','Design license','select',licenses.map(v=>[v,v]));
+  group('Export details');for(const [k,n] of [['id','Plant ID'],['name','Display name'],['author','Author']])input(d,k,n,'text');licenseRow(input,d);
+  if(d.credit){const n=document.createElement('p');n.className='note';n.id='creditNote';n.textContent='This began as a design by '+d.credit.author+' under '+d.credit.license+'. If you share a changed version, credit them and keep that license.';root.append(n)}
   group('Far ground');const info=document.createElement('p');info.className='note';info.textContent=plant.far.color+' · '+(plant.far.coverage*100).toFixed(1)+'% coverage from above.';root.append(info);
  }
 }
@@ -212,6 +215,8 @@ function surfaceFilePanel(root,group,input){
  const actions=document.createElement('div');actions.className='partActions';root.append(actions);
  const save=document.createElement('button');save.textContent='Save settings';save.onclick=()=>{download(new Blob([JSON.stringify(surfaces,null,1)+'\n'],{type:'application/json'}),'NMN_SurfaceAtlas.json');savedSurfaces=JSON.stringify(surfaces);showStatus('Saved NMN_SurfaceAtlas.json')};actions.append(save);
 }
+function oneShape(next){next.params.variants=1;return next}
+const shapesNote=o=>o.variants.length>1?' · it held '+o.variants.length+' shapes, and exports with the first alone':'';
 function restore(o){
  const errs=validate(o);if(errs.length)throw Error(errs.join('\n'));
  const g=o.generator,p=g?.params;
@@ -231,17 +236,17 @@ function restore(o){
   Object.assign(motion,{stemSway:stem,branchAmplitude:local});
  }
  if(g?.name==='NMN Plant Generator'&&['0.5.1','0.7.0'].includes(g.version)&&p?.type==='mesh'){
-  if(!Number.isInteger(g.seed)||!licenses.includes(o.license))throw Error('Invalid mesh metadata.');
+  if(!Number.isInteger(g.seed)||!validLicense(o.license))throw Error('Invalid mesh metadata.');
   const next={...blank(),id:o.id,name:o.name,author:o.author,license:o.license,seed:g.seed,params:p,motion,instance:o.instance};
   if(!sameGeometry(importedPlant(next,g.motionRevision===1).variants,o))throw Error('Mesh recipe differs from stored geometry.');
   return next;
  }
  if(g?.name==='NMN Plant Generator'&&['0.2.0','0.3.0','0.4.0','0.6.0'].includes(g.version)){
   checkRecipe(p);
-  if(!Number.isInteger(g.seed)||g.seed<0||g.seed>4294967295||!licenses.includes(o.license))throw Error('Invalid seed or design license.');
+  if(!Number.isInteger(g.seed)||g.seed<0||g.seed>4294967295||!validLicense(o.license))throw Error('Invalid seed or design license.');
   const next={...blank(),id:o.id,name:o.name,author:o.author,license:o.license,seed:g.seed,params:structuredClone(p),motion,instance:{...o.instance}};
   const built=assemblyPlant(next,g.motionRevision===1);if(!sameGeometry(built.variants,o))throw Error('Geometry differs from its recipe.');
-  return next;
+  return oneShape(next);
  }
  if(g?.name!=='NMN Plant Generator'||g.version!=='0.1.0'||!Object.hasOwn(presets,p?.type))throw Error('This file needs generator settings from NMN Plant Generator 0.1.0.');
  if(!Number.isInteger(g.seed)||g.seed<0||g.seed>4294967295)throw Error('Invalid generator seed.');
@@ -256,10 +261,10 @@ function restore(o){
  readRanges(p,next.params,specs);readRanges(motion,next.motion,motionUI);readRanges(o.instance,next.instance,instanceUI);
  for(const key of ['green','bloom','accent']){if(!/^#[a-f0-9]{6}$/i.test(p[key]))throw Error('Invalid generator palette.');next.params[key]=p[key]}
  for(const key of ['showLeaves','showCrown']){if(typeof p[key]!=='boolean')throw Error('Invalid part toggle.');next.params[key]=p[key]}
- if(!licenses.includes(o.license))throw Error('Unsupported design license.');
+ if(!validLicense(o.license))throw Error('Unsupported design license.');
  Object.assign(next,{id:o.id,name:o.name,author:o.author,license:o.license,seed:g.seed});
  const rebuilt=makePlant(next,g.motionRevision===1);if(!sameGeometry(rebuilt.variants,o))throw Error('Stored geometry differs from the generator settings. The current design was kept.');
- return next;
+ return oneShape(next);
 }
 $('file').onchange=async e=>{const file=e.target.files[0];if(!file)return;try{
  if(file.size>8e6)throw Error('File exceeds the supported plant size.');
@@ -268,13 +273,13 @@ $('file').onchange=async e=>{const file=e.target.files[0];if(!file)return;try{
  if(json?.format==='NMN_SurfaceAtlas'){const next=checkSurfaces(json);setMode('surface');if(replaceSurfaces(next))showStatus('Imported '+file.name);return}
  if(json?.generator?.params?.type==='splitLook'){
   const saved=json.generator.params.look,v=saved&&{NMN_TuftHeight:0,NMN_TuftUnits:200,ownTufts:false,...saved};
-  if(!v?.splitHeads||!licenses.includes(v.license)||typeof v.author!=='string')throw Error('Invalid split look settings.');
+  if(!v?.splitHeads||!validLicense(v.license)||typeof v.author!=='string')throw Error('Invalid split look settings.');
   const issues=[...validate(json),...validateLook(v)];if(issues.length)throw Error(issues.join(' '));
-  const rebuilt=lookPlant(v);
+  const rebuilt=lookPlant(v,json.variants.length);
   if(json.id!==rebuilt.id||JSON.stringify(json.variants)!==JSON.stringify(rebuilt.variants))throw Error('Split geometry differs from the saved recipe.');
-  setMode('look');if(replaceLook(v))showStatus('Imported '+file.name);return;
+  setMode('look');if(replaceLook(v))showStatus('Imported '+file.name+shapesNote(json));return;
  }
- const next=restore(json);setMode('plant');if(replaceDesign(next))showStatus('Imported '+file.name)}catch(err){showStatus('Import failed · '+err.message,true)}finally{e.target.value=''}};
+ const next=restore(json);setMode('plant');if(replaceDesign(next))showStatus('Imported '+file.name+shapesNote(json))}catch(err){showStatus('Import failed · '+err.message,true)}finally{e.target.value=''}};
 $('export').onclick=()=>{
  if(mode==='surface'){download(new Blob([surfaceDDS(atlas)],{type:'application/octet-stream'}),'NMN_SurfaceAtlas.dds');showStatus('Exported NMN_SurfaceAtlas.dds · '+surfaces.size+' × '+surfaces.size+'. Save the settings in File to edit it again.');return}
  refresh();if(errors.length){showStatus('Export blocked. Fix the issues above.',true);return}
@@ -327,7 +332,7 @@ $('nifFolder').onchange=e=>{
  $('nifFolderInfo').textContent=(files[0].webkitRelativePath.split('/')[0]||'Selection')+' · '+files.length+' files selected · '+textureFolder.count+' DDS files indexed.';
  showNifMatch();
 };
-for(const license of licenses)$('meshLicense').add(new Option(license,license,license===importLicense,license===importLicense));
+const importHint=' For a mesh by someone else, choose what its author allows.',meshLicense=licensePicker($('meshLicense'),closedLicense,()=>{},importHint);
 $('meshOpen').onclick=()=>{$('meshError').textContent='';$('meshDialog').showModal()};
 $('meshCancel').onclick=()=>$('meshDialog').close();
 $('meshForm').onsubmit=async e=>{
@@ -347,7 +352,7 @@ $('meshForm').onsubmit=async e=>{
   const textured=!!atlas&&$('textureUse').value==='game';
   const path=$('texturePath').value.trim().replace(/\//g,'\\')||gamePathFromMTL(mtlText);
   const next=parseOBJ(nif?nif.geometry:await obj.text(),obj.name,nif?'Z':$('objAxis').value,mtlText,atlas,{textured,path,height:isNif&&$('singleHeight').value?$('singleHeight').valueAsNumber:undefined});
-  next.license=$('meshLicense').value;
+  next.license=meshLicense();if(!validLicense(next.license))throw Error('Write your terms, or choose a license.');
   const issues=validate(importedPlant(next)).filter(m=>!(textured&&/texture's game path/.test(m)));if(issues.length)throw Error(issues.join(' '));
   const previous=mode;setMode('plant');meshMaterial=0;
   const how=textured?' · texture drawn in game'+(atlas.complex?' (complex grass atlas: its normal map read as Community Shaders reads it)':'')+(validTexturePath(next.params.texture.path)?'.':'. Give its game path in Shape before exporting.'):atlas?' · diffuse atlas baked into vertex colours.':/^\s*map_Kd\s+/im.test(mtlText)?' · only material colours were imported. Select the diffuse atlas for texture colours.':' · choose a material in Shape to edit its colour.';

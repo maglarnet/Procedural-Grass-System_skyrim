@@ -11,7 +11,7 @@ Grass, flowers and plants for Skyrim, grown by an SKSE plugin on the landscape i
 
 Copyright (c) 2026 NearMidnightNow (NMN).
 
-Licensed under the **GNU General Public License, version 3 only (GPL-3.0-only)**. See [LICENSE](LICENSE), and [NOTICE](NOTICE) for credits.
+Licensed under the **GNU General Public License, version 3 only (GPL-3.0-only)**. See [LICENSE](LICENSE), and [NOTICE](NOTICE) for credits. The plants in `dist/Plants` each name their own author and licence in their file.
 
 ## Requirements
 
@@ -36,13 +36,14 @@ SKSE/Plugins/
     NMN_SurfaceAtlas.dds
     GrassLooks/
     Plants/
+    Areas/
 ```
 
-If you build the plugin yourself, take the DLL from `build/release`. `NMN_GrassSystem.ini` is in `dist`, and so are the four entries that belong in the inner `NMN_GrassSystem` folder.
+If you build the plugin yourself, take the DLL from `build/release`. `NMN_GrassSystem.ini` is in `dist`, and so are the first four entries of the inner `NMN_GrassSystem` folder. `Areas` holds area styles, if you have any.
 
 ## Settings
 
-With SKSE Menu Framework, the most used settings are on a page of its menu under NMN Grass System: grass on or off, wind, blood, colour, shine, which rules to use, the season, and distant trees. Point at a setting to read what it does.
+With SKSE Menu Framework, the most used settings are on a page of its menu under NMN Grass System: grass on or off, wind, blood, colour, shine, which grass grows, the season, and distant trees. Point at a setting to read what it does.
 
 All settings are in `NMN_GrassSystem.ini`, each with a comment. Saved changes show in the game within about a second. A new DLL needs a restart.
 
@@ -79,6 +80,14 @@ Skyrim.esm|0x013428 = 1.0 : Meadow 80, DryStalks 12, field_poppy 5
 - Without a rule, grass grows where the game's own grass would. `NMN_GrassListsGrow=0` limits it to your rules.
 
 The file's comments explain the rest: seasons, regions, grass on cliffs and other meshes, and presets for several grass mods side by side.
+
+### A style for each area
+
+Under **Which grass grows** in the menu you can give an area grass of its own, such as a flowery Tundra or a red Fall Forest, and keep your grass mod everywhere else. The areas are Tundra, Reach, Fall Forest, Pine Forest, Volcanic Tundra, Marshes, Snow, Beach and Ash.
+
+A style is a file in `NMN_GrassSystem/Areas/<area>/<name>.ini`, and the menu lists it by its file name. `<name>.Winter.ini` beside it takes over in winter, and the other seasons work the same way. The Grass Mod Maker makes styles and packs them into a mod zip.
+
+### Looks and plants
 
 **Looks** are the generated grasses in `GrassLooks`: Default, Meadow, Steppe, Curly, Autumn, Lawn, Storybook, Wheat, Reeds, Sedge and DryStalks. Copy one to a new name before you change it. **Plants** are the flowers, ferns and reeds in `Plants`.
 

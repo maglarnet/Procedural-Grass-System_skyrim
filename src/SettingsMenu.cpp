@@ -1,6 +1,7 @@
 // SPDX-License-Identifier: GPL-3.0-only
 #include "SettingsMenu.h"
 #include <Windows.h>
+#include <algorithm>
 #include <cmath>
 #include <mutex>
 #include <utility>
@@ -67,21 +68,47 @@ void Switch(const char* label,const char* key,bool& value,const char* note) {
     ui.setItemTooltip("%s",note);
     ui.popID();
 }
-void NameList(const char* label,const char* key,std::string& value,const std::vector<std::string>& list,const char* none,const char* note) {
+bool Pick(const char* label,const char* id,std::string& value,const std::vector<std::string>& list,const char* none,const std::string& lost,const char* note) {
     const auto same=[](const std::string& a,const std::string& b){return _stricmp(a.c_str(),b.c_str())==0;};
     std::vector<const char*> items{none};int current=value.empty()?0:-1;
     for(const auto& name:list) {if(same(name,value))current=static_cast<int>(items.size());items.push_back(name.c_str());}
-    const std::string lost=value+(named?" (not found)":"");
     if(current<0) {current=static_cast<int>(items.size());items.push_back(lost.c_str());}
-    const int before=current;
-    ui.pushID(key);
+    const int before=current;bool picked=false;
+    ui.pushID(id);
     Label(label,note);
     ui.setNextItemWidth(ListWidth());
     if(ui.combo("##value",&current,items.data(),static_cast<int>(items.size()),-1)&&current!=before&&current>=0&&current<=static_cast<int>(list.size())) {
-        value=current==0?std::string{}:list[static_cast<std::size_t>(current)-1];changes.push_back({key,0,true,value});
+        value=current==0?std::string{}:list[static_cast<std::size_t>(current)-1];picked=true;
     }
     ui.setItemTooltip("%s",note);
     ui.popID();
+    return picked;
+}
+std::string NotFound(const std::string& value) {return value+(named?" (not found)":"");}
+void NameList(const char* label,const char* key,std::string& value,const std::vector<std::string>& list,const char* none,const char* note) {
+    if(Pick(label,key,value,list,none,NotFound(value),note))changes.push_back({key,0,true,value});
+}
+void AreaLists() {
+    constexpr const char* none="As the grass mod";
+    constexpr const char* note="The grass of this area alone, over the grass mod chosen above. Each file in the area's folder (NMN_GrassSystem\\Areas) is a style. The grass grows again after a change, which takes a few seconds.";
+    if(names.areas.empty()&&shown.areas.empty()) {
+        if(named)Wrapped("No styles for single areas are installed (NMN_GrassSystem\\Areas: a folder for each area, a file in it for each style).");
+        return;
+    }
+    const auto before=shown.areas;
+    if(!names.areas.empty()) {
+        const auto every=EveryStyle(names.areas);const std::string mixed="Each area its own";
+        auto value=ChosenEverywhere(shown.areas,names.areas).value_or(mixed);
+        if(Pick("All areas","NMN_AreaStyles",value,every,none,mixed,"One style for every area that has it; the areas that have no such style grow as the grass mod. Then change single areas below."))
+            shown.areas=ChooseEverywhere(names.areas,value);
+    }
+    auto rows=names.areas;
+    for(const auto& c:shown.areas)if(std::none_of(rows.begin(),rows.end(),[&](const AreaStyles& r){return _stricmp(r.area.c_str(),c.area.c_str())==0;}))rows.push_back({c.area,{}});
+    for(const auto& row:rows) {
+        auto value=StyleIn(shown.areas,row.area);const auto id="NMN_AreaStyles "+row.area;
+        if(Pick(row.area.c_str(),id.c_str(),value,row.styles,none,NotFound(value),note))shown.areas=WithStyle(shown.areas,row.area,value);
+    }
+    if(shown.areas!=before)changes.push_back({"NMN_AreaStyles",0,true,AreaChoicesText(shown.areas)});
 }
 bool Section(const char* title,bool open=true) {ui.spacing();return ui.collapsingHeader(title,open?kDefaultOpen:0);}
 void __stdcall Render() {
@@ -115,6 +142,8 @@ void __stdcall Render() {
         if(ui.combo("##value",&shown.season,seasons,static_cast<int>(std::size(seasons)),-1))changes.push_back({"NMN_Season",static_cast<float>(shown.season),true});
         ui.popID();
         Wrapped(shown.rules.c_str());
+        ui.spacing();
+        AreaLists();
     }
     if(Section("Distant trees")) {
         Switch("Draw tree LOD","NMN_TreeCards",shown.trees,"Off leaves distant trees to DynDOLOD or the game. The first time it is switched on, the trees take a minute or two to appear.");
