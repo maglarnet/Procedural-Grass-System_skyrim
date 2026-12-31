@@ -143,7 +143,7 @@ function lookPlant(v,clumps=v.splitHeads?1:3){
 const fmt=x=>String(Math.round(x*1000)/1000);
 const iniColour=h=>rgb(h).map(c=>Math.round(c*255)).join(',');
 function lookIni(v){
- const lines=['; NMN Grass System look: '+v.name+'. Made with the NMN Plant Generator 0.8.25.',
+ const lines=['; NMN Grass System look: '+v.name+'. Made with the NMN Plant Generator 0.8.26.',
   '; Choose it with NMN_GrassLook='+v.name+', or mix it in with a rule. Default.ini says what each key does.','[NMN_GrassLook]'];
  const write=(...groups)=>{for(const [k,,,,,,group] of lookKeys)if(groups.includes(group)&&(v.ownTufts||!tuftKeys.includes(k)))lines.push(k+'='+fmt(v[k]))};
  write('Blades','Clumps','Shape');

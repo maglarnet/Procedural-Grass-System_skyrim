@@ -28,8 +28,15 @@ function exportPlan(list,pack){
  if(missing.length)notes.push((pack?'Could not be packed, since they are not in the library: ':'Not in the library: ')+missing.join(', ')+'. Open the folder that has them, or players need to have them already.');
  if(ask.length)notes.push('Not free to share. Unless they are yours, ask the author first: '+ask.join(', ')+'.');
  if(textures.size)notes.push('Some plants use a texture from another mod. Players need it installed: '+[...textures].sort().join(', ')+'.');
- const same=list.filter(w=>(w.area?opened.styles.filter(s=>s.area===w.area):opened.presets).some(s=>s.season===w.season&&fold(s.name)===fold(nameOf(w.area).trim())));
+ const same=list.filter(w=>(w.area?.whole?opened.meshes:w.area?opened.styles.filter(s=>s.area===w.area):opened.presets).some(s=>s.season===w.season&&fold(s.name)===fold(nameOf(w.area).trim())));
  if(same.length)notes.push('Takes the place of a file in the grass mod you opened: '+same.map(w=>pathOf(w).slice(modFolder.length).replaceAll('/','\\')).join(', ')+'. Give it another name to have both.');
+ const ground=list.filter(w=>!w.area),meshes=list.filter(w=>w.area?.whole),mod=nameOf(null).trim(),meshName=(mod?mod+'_':'')+'MeshRules.ini';
+ if(ground.length&&!meshes.length&&opened.meshes.some(m=>fold(m.name)===fold(mod)))
+  notes.push(meshName+' in the grass mod you opened is not in this zip. To pack it, choose Meshes → Whole grass mod, take it in Start from, and tick it here.');
+ if(ground.some(w=>w.doc.lines.some(isMeshRules))&&(meshes.length||opened.meshes.some(m=>fold(m.name)===fold(mod))))
+  notes.push('The mesh rules inside '+pathOf(ground[0]).split('/').pop()+' are not used any more, since '+meshName+' takes their place.');
+ if(meshes.length&&mod&&!ground.length)notes.push(meshName+' belongs to the grass mod '+mod+', so players need '+mod+'_GrassRules.ini too.');
+ if(meshes.length&&!mod)notes.push('MeshRules.ini without a name serves every grass mod that brings no mesh rules. Give it your grass mod\'s name to keep it to that one.');
  for(const w of list)if(w.season&&!list.some(o=>o.area===w.area&&!o.season&&nameOf(o.area)===nameOf(w.area)))
   notes.push(where(w)+' has no all-year file in this zip. In the other seasons the game finds none unless you have already installed one with the same name.');
  return {files,notes};
@@ -38,7 +45,7 @@ function exportProblem(list){
  if(!list.length)return exporting.size?'Tick what to export.':'There are no rules yet. Give a ground texture a plant or a grass first.';
  for(const w of list){
   const name=nameOf(w.area).trim();
-  if(w.area&&!name)return 'Give the '+w.area.name+' style a name.';
+  if(!isWhole(w.area)&&!name)return 'Give the '+w.area.name+' style a name.';
   if(name&&!validLookName(name))return 'Use up to 64 letters, digits, spaces, - or _ in the name "'+name+'".';
   const zero=readGrounds(w.doc).find(r=>r.mix.length&&r.mix.every(m=>!m.weight));
   if(zero)return 'Give at least one species a weight above 0 on '+(groundIndex.get(fold(zero.key))?.name||zero.key)+' in '+where(w)+'.';
@@ -56,9 +63,9 @@ function renderRows(){
  const rows=[...exporting.keys()].map(w=>{
   const row=element('div'),tick=element('input'),label=element('label'),name=element('input');
   tick.type='checkbox';tick.checked=exporting.get(w);tick.onchange=()=>{exporting.set(w,tick.checked);renderFiles()};
-  label.append(tick,' '+(w.area?w.area.name:'Whole grass mod')+(w.season?' ('+w.season+')':''));
+  label.append(tick,' '+seasonal(w.area?.whole?'Whole grass mod, meshes':w.area?w.area.name:'Whole grass mod',w.season));
   name.value=nameOf(w.area);name.maxLength=64;name.dataset.place=placeName(w.area);
-  name.placeholder=w.area?'Style name':'Grass mod name';name.setAttribute('aria-label',w.area?'Name of the '+w.area.name+' style':'Name of the grass mod');
+  const whole=isWhole(w.area);name.placeholder=whole?'Grass mod name':'Style name';name.setAttribute('aria-label',whole?'Name of the grass mod':'Name of the '+w.area.name+' style');
   name.oninput=()=>{
    names.set(placeName(w.area),name.value);if(name.value)lastName=name.value;
    for(const other of el('exportRows').querySelectorAll('input[data-place]'))if(other!==name&&other.dataset.place===name.dataset.place)other.value=name.value;
@@ -80,7 +87,7 @@ function saveFile(data,type,name){
  link.href=url;link.download=name;link.click();setTimeout(()=>URL.revokeObjectURL(url),2000);
 }
 function howToPick(list){
- const steps=[...new Set(list.map(w=>w.area?w.area.name+' → '+nameOf(w.area).trim():nameOf(null).trim()?'Grass mod → '+nameOf(null).trim():'Grass mod → None (GrassRules.ini)'))];
+ const steps=[...new Set(list.map(w=>!isWhole(w.area)?w.area.name+' → '+nameOf(w.area).trim():nameOf(null).trim()?'Grass mod → '+nameOf(null).trim():'Grass mod → None (GrassRules.ini)'))];
  return 'In the game open NMN Grass System → Which grass grows, then pick '+steps.join(', ')+'.';
 }
 async function modZip(list,pack){

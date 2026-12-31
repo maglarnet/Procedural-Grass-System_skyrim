@@ -347,6 +347,25 @@ void CheckSplitPresets(const std::filesystem::path& folder) {
     std::cout<<"  "<<asked<<" grounds and regions asked, "<<byStyle<<" a style's, "<<apart<<" apart"<<(apart?", the first "+first:std::string{})<<"\n";
     Require(!apart,"a preset cut into its areas grows as itself");
 }
+void CheckMeshFile() {
+    const std::string ground="[NMN_GrassRules]\nLTundra01 = 1 : Steppe\n",old="[NMN_MeshRules]\nNMN_MeshMaxSlope=60\nNMN_CityMeshesOnly=0\nroof.dds = 1 : Straw\n[NMN_MeshBlacklist]\nbridge.nif\n";
+    const std::string own="[NMN_MeshRules]\nNMN_MeshEdgeFalloffUnits=8\nwrfieldgrass01.dds = 1 : Meadow\nsgrass01.dds = 0.5 : Moss\n[NMN_MeshBlacklist]\nroads\\*\n";
+    GrassRules apart(ground+old);
+    Require(apart.meshSections&&apart.groundSections&&!GrassRules(ground).meshSections&&!GrassRules(own).groundSections&&GrassRules("[NMN_MeshBlacklist]\n").meshSections&&GrassRules("[NMN_Area:Reach]\n").groundSections,
+        "a rules file knows whether it has mesh sections, and ground ones");
+    apart.TakeMeshes(GrassRules(own),"Lawn_MeshRules.ini");
+    Require(apart.meshRules.size()==2&&apart.DecideMesh("roof.dds")<0&&apart.DecideMesh("architecture/whiterun/WRFieldGrass01.dds")==0&&apart.meshBlacklist.size()==1&&apart.rules.size()==1&&apart.meshProblems.empty(),
+        "the file stands in for the rules file's mesh rules and blacklist; the ground's stay");
+    Require(apart.meshEdgeUnits==8&&apart.meshMaxSlope==45&&apart.cityMeshesOnly&&LineOf(apart.meshRules[1])=="line 4 of Lawn_MeshRules.ini"&&LineOf(apart.meshBlacklist[0])=="line 6 of Lawn_MeshRules.ini",
+        "its settings too, those it leaves out as they come; its lines named with it");
+    const auto looks=apart.NamedLooks();
+    Require(looks==std::vector<std::string>{"Steppe","Meadow","Moss"}&&apart.Canonical()==GrassRules(ground+own).Canonical(),"the same grass as with its lines in the rules file");
+    apart.Lay(GrassRules("[NMN_MeshRules]\nWRFieldGrass01.dds = 1 : Meadow 25, Poppy 5\n",true),"Areas\\Whiterun\\Flowery.ini");
+    Require(apart.meshRules.size()==2&&apart.meshRules[0].mix.size()==2&&apart.meshRules[1].pattern=="sgrass01.dds"&&apart.styleProblems.empty()&&apart.areas.empty()&&apart.rules.size()==1,"a city's style changes that city's texture alone");
+    GrassRules bad(ground);bad.TakeMeshes(GrassRules("roof.dds = 1\n[NMN_GrassRules]\nLSnow01 = 1\n"),"b.ini");
+    Require(bad.meshProblems.size()==2&&bad.rules.size()==1&&bad.meshRules.empty(),"ground rules in it, and no mesh section, are reported and left out");
+    std::cout<<"Mesh rules in a file of their own, and a city's style over them: PASS\n";
+}
 void CheckAreaStyles() {
     std::vector<std::string> problems;
     const auto chosen=ReadAreaChoices(" Tundra: Flowers ,Fall Forest:Red",problems);
@@ -753,6 +772,7 @@ void CheckCore() {
     CheckLook();
     CheckRules();
     CheckAreas();
+    CheckMeshFile();
     CheckAreaStyles();
     CheckSettingsWrites();
     CheckWetness();

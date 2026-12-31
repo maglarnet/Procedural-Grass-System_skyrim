@@ -5,7 +5,7 @@
 #include <vector>
 namespace NMN::Grass::SettingsMenu {
 struct Values {
-    bool grass=true,trees=false;
+    bool grass=true;
     float brightness=1,saturation=1,textureSaturation=1,ambient=1,specular=1,roughness=0.45f,wetRoughness=0.15f,leastWind=0.15f,blood=1;
     int season=0;
     std::string rules;

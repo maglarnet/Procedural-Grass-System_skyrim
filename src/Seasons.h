@@ -112,10 +112,10 @@ inline Season RulesSeasonFor(int setting,bool seasonsLoaded,Season theirs,const 
     if(setting!=0)return Season::None;
     return seasonsLoaded?theirs:s.months[month%12];
 }
-inline constexpr std::string_view kPresetTail="_GrassRules";
-inline std::string RulesFileName(std::string_view preset,Season season) {
+inline constexpr std::string_view kPresetTail="_GrassRules",kGroundRules="GrassRules",kMeshRules="MeshRules";
+inline std::string RulesFileName(std::string_view preset,Season season,std::string_view kind=kGroundRules) {
     const auto name=kSeasonSections[static_cast<std::size_t>(season)];
-    std::string file=preset.empty()?std::string{"GrassRules"}:std::string(preset)+std::string(kPresetTail);
+    std::string file=(preset.empty()?std::string{}:std::string(preset)+"_")+std::string(kind);
     if(!name.empty())file+="."+std::string(name);
     return file+".ini";
 }
@@ -127,13 +127,13 @@ inline std::string RulesPresetOf(std::string_view file) {
     return {};
 }
 struct RulesChoice {std::string file,text;bool preset{},season{};};
-template<class Read> RulesChoice ChooseRules(std::string_view preset,Season season,Read&& read) {
+template<class Read> RulesChoice ChooseRules(std::string_view preset,Season season,Read&& read,std::string_view kind=kGroundRules) {
     for(const bool named:{true,false})for(const bool seasonal:{true,false}) {
         if((named&&preset.empty())||(seasonal&&season==Season::None))continue;
-        auto file=RulesFileName(named?preset:std::string_view{},seasonal?season:Season::None);auto text=read(file);
+        auto file=RulesFileName(named?preset:std::string_view{},seasonal?season:Season::None,kind);auto text=read(file);
         if(!text.empty())return {std::move(file),std::move(text),named,seasonal};
     }
-    return {RulesFileName({},Season::None),{},false,false};
+    return {RulesFileName({},Season::None,kind),{},false,false};
 }
 inline bool SeasonSwapsTrees(const SeasonSettings& s,Season season,std::string_view worldspace) {
     if(season==Season::None)return false;

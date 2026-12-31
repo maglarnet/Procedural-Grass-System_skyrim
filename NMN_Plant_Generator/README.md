@@ -7,7 +7,7 @@ Unpack the folder, keep its files together, and open **index.html** in a desktop
 There are two pages:
 
 - **Plant Generator** (`index.html`) makes the plants, the grass looks and the surface detail they share.
-- **Grass Mod Maker** (`grass-mod-maker.html`, also linked in the generator's header) decides what grows on which landscape texture.
+- **Grass Mod Maker** (`grass-mod-maker.html`, also linked in the generator's header) decides what grows on the ground, in the walled cities, and on roofs, cliffs and other objects.
 
 They make these files:
 
@@ -17,7 +17,9 @@ They make these files:
 | Grass look, `<name>.ini` | Grass look | `Data/SKSE/Plugins/NMN_GrassSystem/GrassLooks/` |
 | `NMN_SurfaceAtlas.dds` | Surfaces | `Data/SKSE/Plugins/NMN_GrassSystem/` |
 | Grass mod, `<name>_GrassRules.ini` | Grass Mod Maker | `Data/SKSE/Plugins/NMN_GrassSystem/` |
-| Area style, `<name>.ini` | Grass Mod Maker | `Data/SKSE/Plugins/NMN_GrassSystem/Areas/<area>/` |
+| The same grass mod's meshes, `<name>_MeshRules.ini` | Grass Mod Maker | `Data/SKSE/Plugins/NMN_GrassSystem/` |
+| Style for an area or a city, `<name>.ini` | Grass Mod Maker | `Data/SKSE/Plugins/NMN_GrassSystem/Areas/<area or city>/` |
+| Style for roofs, cliffs and other objects, `<name>.ini` | Grass Mod Maker | `Data/SKSE/Plugins/NMN_GrassSystem/Areas/General meshes/` |
 
 The Grass Mod Maker can also pack its files into a mod zip, with every file already in its folder.
 
@@ -28,7 +30,7 @@ Plants are flowers, ferns, reeds and imported meshes. Grass looks are the mod's 
 1. In the header choose **Plant** or **Grass look**, then click a design in the specimen library.
 2. Change it in the inspector on the right. Press **Field** to see many of them together.
 3. Give it a name in **File** and press **Export**. Put the file in the folder shown in the table above.
-4. Open **Grass Mod Maker** and press **Open grass mod folder**. Pick an area or the whole grass mod, click a landscape texture, and click the plants and looks that should grow on it.
+4. Open **Grass Mod Maker** and press **Open grass mod folder**. Pick an area, a city or the whole grass mod, click a texture, and click the plants and looks that should grow on it.
 5. Press **Export**, download the mod zip and install it with your mod manager.
 
 Export before you close the browser. Nothing is saved on its own.
@@ -144,15 +146,18 @@ Thin petals and stems shrink away when a mesh is simplified, so a field of the p
 
 ## Grass Mod Maker
 
-It makes two kinds of mod:
+It makes three kinds of mod:
 
 - **An area style** changes the grass of one area, such as a red Fall Forest or a flowery Tundra. Players pick it for that area in the in-game menu and keep their grass mod everywhere else. This needs NMN Grass System 0.2.65 or later.
+- **A city or mesh style** does the same for one walled city, such as a flowery Whiterun, or for roofs, cliffs and other objects. This needs NMN Grass System 0.2.66 or later.
 - **A whole grass mod** decides the grass of the whole world.
+
+The two rows at the top are the places you can work on: **Ground** for the landscape, **Meshes** for cities and objects.
 
 ### Make a style for one area
 
 1. Press **Open grass mod folder** and choose `SKSE\Plugins\NMN_GrassSystem` in your grass mod. The page now shows its plants and grasses.
-2. Click an area at the top, such as **Tundra**. To begin from grass that is already there, choose it in **Start from**: a style of that area, or that area taken out of a whole grass mod.
+2. Click an area in the **Ground** row, such as **Tundra**. To begin from grass that is already there, choose it in **Start from**: a style of that area, or that area taken out of a whole grass mod.
 3. Click a landscape texture on the left, then the plants and grasses that should grow on it. The number under a texture is how much of the area it covers, so begin with the largest.
 4. To repeat a mix, use **Use this mix on** below it. It copies the mix to the area's own ground, the shared ground, or both. Paths are left as they are.
 5. Press **Export**, type a name and press **Download mod (.zip)**. Install the zip with your mod manager.
@@ -172,13 +177,59 @@ You can work on several areas at once. A dot marks each area that has rules, and
 
 The volcanic tundra lies inside the pine forest. If a player picks only your Pine Forest style, its shared ground can also show in the volcanic tundra, so consider making a style for both.
 
+### Make a style for a city, or for roofs and other objects
+
+Inside Whiterun, Solitude, Markarth, Riften and Windhelm the ground is not landscape. It is made of placed objects, called meshes. Roofs, cliffs, ruins and logs are meshes too, everywhere in the world.
+
+1. Open your grass mod's folder, then click a city in the **Meshes** row, or **General meshes** for everything that is not a city's own.
+2. To begin from grass that is already there, choose it in **Start from**.
+3. Click a texture, then the plants and grasses that should grow on it. In a city, the number is how much of what you see from above has that texture, so begin with the largest: `WRFieldGrass01` in Whiterun, `SGrass01` in Solitude. **Show small and rare textures** lists the rest.
+4. Press **Export**, type a name and download the zip. In the game, pick your style under **Which grass grows**, in the list named after the city or **General meshes**.
+
+A rule belongs to a texture, not to a place:
+
+| Group | Where a mix grows |
+| --- | --- |
+| Only in this city | In the city and nowhere else |
+| Also used elsewhere | On that texture everywhere in the world |
+| Ground on rocks, cliffs and mounds | On every mesh with that texture. Without a rule, these grow what the same ground texture grows |
+
+- Grass grows on the tops of objects. Thin layers laid over another surface, such as moss patches, cannot grow it.
+- To keep a texture bare, set **Clump density** to 0.
+- To give several textures one mix, type a name with a wildcard under the list: `Thatch0?.dds` covers `Thatch02` and `Thatch03`, and `landscape\dirtcliffs\*` covers a whole folder. A texture with a rule of its own keeps that one.
+- If you make a city style and a General meshes style, give a shared texture its rule in only one of them.
+
+#### Textures from other mods
+
+The list holds the unmodded game's textures. If a mod changed a city or its buildings, let the game list what it really shows:
+
+1. In the mesh rules your grass mod uses, set `NMN_MeshRulesLog=1`. That is `<name>_MeshRules.ini`, or `MeshRules.ini` if your grass mod has no mesh rules of its own.
+2. Start the game and walk through the place.
+3. Press **Add textures from the game's log** and choose `Documents\My Games\Skyrim Special Edition\SKSE\NMN_GrassSystem.log`. New textures appear under **Added or from your game's log**, in the city whose folder they are in, or in General meshes.
+4. Set `NMN_MeshRulesLog` back to 0.
+
+If you know a texture's file name, you can also type it under the list.
+
 ### Make a whole grass mod
 
-Click **Whole grass mod** and work the same way, texture by texture. A rule then applies wherever the texture is used, and only ground with a rule grows grass. **grass mixes with plants** also grows the mix's grass under its plants.
+Click **Whole grass mod** in the **Ground** row and work the same way, texture by texture. A rule then applies wherever the texture is used, and only ground with a rule grows grass. **grass mixes with plants** also grows the mix's grass under its plants.
+
+**Whole grass mod** in the **Meshes** row is the same for all its cities and objects. It is saved as `<name>_MeshRules.ini` beside `<name>_GrassRules.ini`, and the two must have the same name. If your grass mod still has its mesh rules inside `<name>_GrassRules.ini`, **Start from** takes them out for you. Once the mod has a mesh file, the game no longer reads mesh rules from the grass rules file. A grass mod without mesh rules uses the `MeshRules.ini` that comes with NMN Grass System.
+
+**Settings for all meshes**, below the list, are saved in the same file:
+
+| Setting | What it does |
+| --- | --- |
+| Meshes with a ground texture grow what that ground grows | Dirt cliffs and mounds match the ground around them. Rules in the list come first |
+| Inside the walled cities only meshes grow grass | Keeps grass of the hidden land below from coming up through the streets |
+| Steepest slope with grass | From 0 to 80 degrees. Raise it for steep roofs |
+| Thinner grass near edges | How far in from an edge the grass thins. Lower it for narrow strips |
+| List every mesh texture in the game's log | See [Textures from other mods](#textures-from-other-mods) |
+| Objects that stay bare | Models that never grow grass, such as `landscape\bridges\*` |
 
 ### Seasons
 
-**Season** makes a separate file for winter, spring, summer or autumn. That file replaces the all-year one in its season, so begin with **Start from → The all-year rules**. Export the all-year file too, for the other seasons.
+**Season** makes a separate file for winter, spring, summer or autumn. That file replaces the all-year one in its season, so begin with **Start from → The all-year rules**. Export the all-year file too, for the other seasons. This works for areas, cities and meshes alike.
 
 ### What the zip holds
 
@@ -201,7 +252,7 @@ The export window lists every file and its folder before you save. Besides the r
 
 ### Other files and textures
 
-- **Open rules file** opens one INI. An area style opens in its own area. A whole grass mod opens as it is, or gives only the area you are working on. Comments, settings and mesh rules are kept when you open a whole grass mod.
+- **Open rules file** opens one INI. A style opens in its own area or city. A whole grass mod opens as it is, or gives only the area or city you are working on. A `_MeshRules.ini` file opens as the whole grass mod's meshes. Comments, settings and mesh rules are kept when you open a whole grass mod.
 - **Load Plants folder** and **Load GrassLooks folder** add plants and looks from other places.
 - **Scan game plugins** adds the landscape textures of the plugins you select in your Data folder. The files are only read, on your computer.
 - Folders, scans and unexported rules last until you close the page.
@@ -217,6 +268,17 @@ Skyrim.esm|0x0132E9 = 0.3 : Reeds 60, marsh_cattail 40
 ```
 
 For an area style, put the area's own ground under `[NMN_GrassRules]` and shared ground under `[NMN_Area:Tundra]`, with the game's name for the area.
+
+For a city, or for General meshes, a rule names the mesh's texture by file name or path:
+
+```ini
+[NMN_MeshRules]
+WRFieldGrass01.dds = 1.0 : Meadow 80, field_poppy 20
+Thatch0?.dds = 0.6 : DryStalks 1
+landscape\dirtcliffs\* = 0.8 : Meadow 80, Curly 20
+```
+
+The first line that fits a texture decides, so put single textures above wildcards.
 
 A plant goes by its ID, a look by its file name. If they share a name, the look wins. To grow one look everywhere, set `NMN_GrassLook=<name>` in `NMN_GrassSystem.ini`.
 

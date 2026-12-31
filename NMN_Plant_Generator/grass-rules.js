@@ -21,12 +21,12 @@ function readGrounds(doc){
  const rows=[];
  doc.lines.forEach((line,index)=>{
   const raw=line.split(';',1)[0].trim();
-  if(raw.startsWith('[')){section=raw.toLowerCase()===rulesSection?'':doc.area&&namesRegion(raw,doc.area)?'area':null;return}
+  if(raw.startsWith('[')){section=doc.area?.mesh?(isMeshRules(raw)?'mesh':null):raw.toLowerCase()===rulesSection?'':doc.area&&namesRegion(raw,doc.area)?'area':null;return}
   if(section===null||!raw||raw.startsWith('#'))return;
   const eq=raw.indexOf('=');
   if(eq<1)return;
   const key=raw.slice(0,eq).trim(),rule=readRule(raw.slice(eq+1));
-  if(/^nmn_/i.test(key)||!rule||rule.density>1)return;
+  if(/^nmn_/i.test(key)||!rule||rule.density>1||section==='mesh'&&key.includes('|'))return;
   rows.push({index,section,key,...rule});
  });
  return rows;
@@ -37,8 +37,11 @@ function writeGround(doc,row){
   const old=doc.lines[row.index],comment=old.match(/\s*;.*$/);
   doc.lines[row.index]=(old.match(/^\s*/)||[''])[0]+value+(comment?comment[0]:'');
  }else{
-  let i=doc.lines.findIndex(l=>{const raw=l.split(';')[0].trim();return row.section?namesRegion(raw,doc.area):raw.toLowerCase()===rulesSection});
-  if(i<0){doc.lines.push(row.section?'[NMN_Area:'+doc.area.region+']':'[NMN_GrassRules]');i=doc.lines.length-1}
+  const mesh=row.section==='mesh';
+  const wider=mesh&&readGrounds(doc).find(r=>namesTexture(r.key,row.key));
+  if(wider){doc.lines.splice(wider.index,0,value);row.index=wider.index;return}
+  let i=doc.lines.findIndex(l=>{const raw=l.split(';')[0].trim();return mesh?isMeshRules(raw):row.section?namesRegion(raw,doc.area):raw.toLowerCase()===rulesSection});
+  if(i<0){doc.lines.push(mesh?'[NMN_MeshRules]':row.section?'[NMN_Area:'+doc.area.region+']':'[NMN_GrassRules]');i=doc.lines.length-1}
   i++;while(i<doc.lines.length&&!/^\s*\[/.test(doc.lines[i]))i++;
   while(i>0&&doc.lines[i-1].trim()==='')i--;
   doc.lines.splice(i,0,value);row.index=i;
@@ -46,6 +49,7 @@ function writeGround(doc,row){
 }
 
 function expandGrounds(doc){
+ if(doc.area?.mesh)return doc;
  for(const r of readGrounds(doc).reverse()){
   const items=resolveGround(r.key);if(!items.length)continue;
   const line=doc.lines[r.index],rhs=line.slice(line.indexOf('=')+1).trimStart();
@@ -107,4 +111,4 @@ function explicitRules(doc,under=true){
  if(section>=0)lines.splice(section+1,0,...[...missing].map(k=>k+'='+value(k)));
  return {...doc,lines};
 }
-const fileText=work=>exportGrounds(work.area?work.doc:explicitRules(work.doc,work.under));
+const fileText=work=>exportGrounds(work.area?{...work.doc,area:work.area}:explicitRules(work.doc,work.under));

@@ -11,13 +11,14 @@ const grassAreas=[
  {name:"Ash",region:"VolcanicAsh0?",what:"Solstheim's ash lands (Dragonborn)",own:/^LVolcanicAsh/i,ground:{LVolcanicAsh01:38.8,LPineForest02NoGrass:7.4,LSnow01:7.2,LVolcanicAshRocks01:6.3,LCoastBeach01:6,LVolcanicAshTundra01:5.2,LVolcanicAsh02:5.1,LRocks01NoRocks:4.7,LVolcanicAsh03:3.7,LSnowRocks01:2.1,LVolcanicAshGrass01:1.9,LVolcanicAshRocks01_NoRocks:1.5,LSnow02:1.5,LTundra02:1.1,LPineForest01:1,LVolcanicAshTundra02:1,LVolcanicAshGrass01_NoGrass:0.9,LReachMossyRocks01NoRocks:0.8,LGrassSnow01:0.7,LVolcanicTundraDirt01:0.3,LDirtPath01:0.3,LVolcanicAshTundra03:0.3,LDirtSnowPath01:0.3,LRocks01:0.3,LCoastBeachGrass01:0.3,LPineForest02:0.2,LVolcanicAshTundra04:0.2,LPineForest03:0.1,LVolcanicTundraGravel01:0.1,LCoastOceanFloor01NoGrass:0.1,LVolcanicTundraDirt02:0.1,LVolcanicTundraDirt01NoGrass:0.1,LReachMossyRocks01:0.1,LCoastOceanFloor01:0.1}}
 ];
 const ownerOf=name=>grassAreas.find(a=>a.own.test(name));
-const areaNamed=name=>grassAreas.find(a=>a.name.toLowerCase()===name.trim().toLowerCase());
+const areaNamed=name=>[...grassAreas,...meshPlaces.filter(p=>!p.whole)].find(a=>a.name.toLowerCase()===name.trim().toLowerCase());
 const glob=p=>new RegExp('^'+p.replace(/[.+^${}()|[\]\\]/g,'\\$&').replace(/\*/g,'.*').replace(/\?/g,'.')+'$','i');
 function namesRegion(header,area){
  const list=header.match(/^\[nmn_area:(.*)\]$/i)?.[1];
  return !!list&&list.split(',').map(r=>r.trim().replace(/^weather/i,'')).some(r=>r&&(r.toLowerCase()===area.region.toLowerCase()||glob(r).test(area.region)||glob(area.region).test(r)));
 }
 function newStyle(area){
+ if(area.mesh)return newMeshes(area);
  const doc=ruleDocument(['; NMN Grass System, an area\'s style: '+area.name+' ('+area.what+'). Made with the Grass Mod Maker.',
   '; It goes in SKSE\\Plugins\\NMN_GrassSystem\\Areas\\'+area.name+', and the in-game menu lists it there by its file name.',
   '; Rules are written as in GrassRules.ini. What this file names grows as it says; the grass mod decides the rest.','',
@@ -61,11 +62,11 @@ function fileParts(file){
  let name=file.replace(/\.ini$/i,'');
  const season=grassSeasons.find(s=>name.toLowerCase().endsWith('.'+s.toLowerCase()))||'';
  if(season)name=name.slice(0,-season.length-1);
- const whole=/(^|_)GrassRules$/i.test(name);
- return {name:name.replace(/_?GrassRules$/i,''),season,whole};
+ const whole=/(^|_)GrassRules$/i.test(name),meshes=/(^|_)MeshRules$/i.test(name);
+ return {name:whole||meshes?name.replace(/_?(Grass|Mesh)Rules$/i,''):name,season,whole,meshes};
 }
 const modFolder='SKSE/Plugins/NMN_GrassSystem/';
 function rulesPath(area,name,season){
  const tail=(season?'.'+season:'')+'.ini';
- return modFolder+(area?'Areas/'+area.name+'/'+name:(name?name+'_':'')+'GrassRules')+tail;
+ return modFolder+(area&&!area.whole?'Areas/'+area.name+'/'+name:(name?name+'_':'')+(area?'MeshRules':'GrassRules'))+tail;
 }

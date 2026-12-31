@@ -90,9 +90,9 @@ void NameList(const char* label,const char* key,std::string& value,const std::ve
 }
 void AreaLists() {
     constexpr const char* none="As the grass mod";
-    constexpr const char* note="The grass of this area alone, over the grass mod chosen above. Each file in the area's folder (NMN_GrassSystem\\Areas) is a style. The grass grows again after a change, which takes a few seconds.";
+    constexpr const char* note="The grass of this area or city alone, over the grass mod chosen above. Each file in the area's folder (NMN_GrassSystem\\Areas) is a style. The grass grows again after a change, which takes a few seconds.";
     if(names.areas.empty()&&shown.areas.empty()) {
-        if(named)Wrapped("No styles for single areas are installed (NMN_GrassSystem\\Areas: a folder for each area, a file in it for each style).");
+        if(named)Wrapped("No styles for single areas or cities are installed (NMN_GrassSystem\\Areas: a folder for each, a file in it for each style).");
         return;
     }
     const auto before=shown.areas;
@@ -119,7 +119,7 @@ void __stdcall Render() {
     Wrapped("Point at a setting to read what it does. A slider is saved to NMN_GrassSystem.ini when you let it go; Reset puts it back as the mod comes.");
     if(Section("Grass")) {
         Switch("Draw grass","NMN_Enabled",shown.grass,"Off hides all of this mod's grass and plants, near and far.");
-        Slider("Least wind","NMN_WindLeast",shown.leastWind,0,1,0.15f,"0 lets calm weather stand still, 1 is always a storm. Moves the plants and distant trees too.");
+        Slider("Least wind","NMN_WindLeast",shown.leastWind,0,1,0.15f,"0 lets calm weather stand still, 1 is always a storm. Moves the plants too.");
         Slider("Blood","NMN_BloodAmount",shown.blood,0,3,1,"How much blood fights leave on the grass; 0 is none. It dries, fades, and washes off in rain.");
     }
     if(Section("Colour and light")) {
@@ -144,9 +144,6 @@ void __stdcall Render() {
         Wrapped(shown.rules.c_str());
         ui.spacing();
         AreaLists();
-    }
-    if(Section("Distant trees")) {
-        Switch("Draw tree LOD","NMN_TreeCards",shown.trees,"Off leaves distant trees to DynDOLOD or the game. The first time it is switched on, the trees take a minute or two to appear.");
     }
     if(Section("Making grass rules",false)) {
         constexpr const char* note="Reads the rules, looks, plants and their textures again now. Saved files show by themselves within a second; a repainted texture needs Reload.";

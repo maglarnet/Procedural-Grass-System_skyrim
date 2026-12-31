@@ -62,6 +62,8 @@ public:
     std::vector<BlacklistEntry> meshBlacklist;
     std::vector<std::string> problems;
     std::vector<std::string> styleProblems;
+    std::vector<std::string> meshProblems;
+    bool meshSections{},groundSections{};
     GrassRules()=default;
     explicit GrassRules(std::string_view text,bool style=false) {
         if(text.starts_with("\xEF\xBB\xBF"))text.remove_prefix(3);
@@ -76,6 +78,7 @@ public:
                 const auto name=LowerText(line);
                 section=name=="[nmn_grassrules]"?Section::Ground:name=="[nmn_meshrules]"?Section::Mesh:name=="[nmn_meshblacklist]"?Section::Blacklist:Section::Other;
                 if(name.starts_with("[nmn_area")&&ReadArea(line,number))section=Section::Area;
+                meshSections|=section==Section::Mesh||section==Section::Blacklist;groundSections|=section==Section::Ground||section==Section::Area;
                 continue;
             }
             if(section==Section::Other)continue;
@@ -106,6 +109,15 @@ public:
             if(mesh&&meshRules.size()>=kMaxMeshRules) {problems.push_back("line "+std::to_string(number)+": more than "+std::to_string(kMaxMeshRules)+" mesh rules; this one is left out");continue;}
             (mesh?meshRules:rules).push_back(std::move(rule));
         }
+    }
+    void TakeMeshes(GrassRules own,const std::string& file) {
+        for(const auto& problem:own.problems)meshProblems.push_back(file+", "+problem);
+        if(own.groundSections)meshProblems.push_back(file+": [NMN_GrassRules] and [NMN_Area:...] belong in the grass mod's rules file; here they are left out");
+        if(!own.meshSections)meshProblems.push_back(file+": there is no [NMN_MeshRules] line above its rules, so it holds none");
+        meshRules=std::move(own.meshRules);meshBlacklist=std::move(own.meshBlacklist);
+        for(auto& rule:meshRules)rule.from=file;
+        for(auto& entry:meshBlacklist)entry.from=file;
+        logMeshTextures=own.logMeshTextures;meshesFollowGround=own.meshesFollowGround;cityMeshesOnly=own.cityMeshesOnly;meshEdgeUnits=own.meshEdgeUnits;meshMaxSlope=own.meshMaxSlope;
     }
     std::string Lay(GrassRules style,const std::string& file) {
         auto same=[](const std::string& a,const std::string& b){return LowerText(a)==LowerText(b);};

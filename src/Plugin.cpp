@@ -85,7 +85,7 @@ bool useSkyLighting=true,useSkyFog=true;
 bool terrainSpread=true;
 GrassSurvey grassSurvey;ModelSurvey modelSurvey;FrameStats frameStats;bool meshPlantSurvey=false,modelSurveyLogged{};float activeSince=-1;
 TreeSurvey treeSurvey;ModelSurvey treeModelSurvey;bool treeSurveyOn=false,treeModelsLogged{};std::uint64_t treeSurveyWorld{};
-TreeCardBake treeCardBake;bool treeCardsOn=true,treeCardsLogged{};float treeCardMinHeight=512;int treeCardCell=512,treeCardViews=16;std::vector<TreeModelUse> treeCardModels;
+TreeCardBake treeCardBake;bool treeCardsOn=false,treeCardsLogged{};float treeCardMinHeight=512;int treeCardCell=512,treeCardViews=16;std::vector<TreeModelUse> treeCardModels;
 int treeCardViewsAbove=8;float treeCardAboveAngle=30;
 int treeCardCellMin=128;float treeCardTexelUnits=8;
 std::unordered_set<std::string> treeCardAsked;unsigned treeCardLoadedRound{};
@@ -309,9 +309,11 @@ struct SettingsFiles {
     WorkFolder work;std::filesystem::path atlasPath=surfaceAtlasPath;
     struct Style {std::string file,text,laid;std::filesystem::path path;bool ofSeason{};};
     std::vector<AreaChoice> areas;std::vector<Style> styles;std::vector<std::string> areaProblems;GrassRules merged;
+    std::filesystem::path meshFile;std::string meshes;bool meshOfSeason{},meshInstead{};
     std::string Combined() const {
         std::string all=main+"\n; NMN look file\n"+look+"\n; NMN grass rules "+PathText(rulesFile)+"\n"+rules+"\n; NMN season "+std::string(kSeasonNames[static_cast<std::size_t>(season)])+"\n; NMN surface atlas "+atlas+" "+PathText(atlasPath);
         all+="\n; NMN work folder "+PathText(work.folder);
+        if(!meshFile.empty())all+="\n; NMN mesh rules "+PathText(meshFile)+"\n"+meshes;
         for(const auto& s:styles)all+="\n; NMN area style "+PathText(s.path)+"\n"+s.text;
         for(const auto& s:species)all+=(s.plant?"\n; NMN plant ":"\n; NMN species look ")+s.name+" "+s.stamp+" "+PathText(s.path);
         return all+"\n";
@@ -344,6 +346,13 @@ SettingsFiles ReadFilesFor(std::string main,Season season,std::string why) {
     files.name=chosen.Text("NMN_GrassLook");
     if(!files.name.empty()) {files.path=LookPath(files.name);if(files.path) {files.path=work.Find(*files.path);files.look=ReadText(*files.path);}}
     files.merged=GrassRules(files.rules);
+    {
+        auto own=ChooseRules(files.ofPreset?std::string_view{files.preset}:std::string_view{},files.season,[&](const std::string& name){return ReadText(work.Find(rulesFolder/name));},kMeshRules);
+        if(!own.text.empty()&&(own.preset||!files.ofPreset||!files.merged.meshSections)) {
+            files.meshFile=work.Find(rulesFolder/own.file);files.meshes=std::move(own.text);files.meshOfSeason=own.season;files.meshInstead=files.merged.meshSections;
+            files.merged.TakeMeshes(GrassRules(files.meshes),own.file);
+        }
+    }
     files.areas=ReadAreaChoices(chosen.Text("NMN_AreaStyles"),files.areaProblems);
     for(const auto& choice:files.areas) {
         const auto folder=rulesFolder/kAreasFolder/choice.area;
@@ -430,9 +439,10 @@ private:
 SettingsReader settingsReader;
 std::string lookSource="the main INI (NMN_GrassLook is not set)";
 std::string settingsFingerprint;
-bool menuOn=false;std::string menuRules;int seasonSetting=0;bool pollNow=false;
+bool menuOn=false;std::string menuRules,menuMeshes;int seasonSetting=0;bool pollNow=false;
 WorkFolder workFolder;std::string menuWork,menuReloaded;bool reloadNow=false;
 std::vector<AreaChoice> areaChoices;std::string areaStylesLogged;
+std::string meshRulesFile;
 double pollWorstMs=0;
 float lookTaper=0.5f;
 std::string rulesCanonical;GrassRules rulesInUse;bool rulesFound=false;
@@ -557,6 +567,15 @@ void ReadSettings(const SettingsFiles& files) {
             fmt::format("In use: {}. It is {} {}{}.",file,season,files.seasonWhy.starts_with("NMN_Season")?"by this setting":files.seasonWhy,own?"":fmt::format("; add a {} beside it for rules of its own",seasons));
         if(lost)menuRules=fmt::format("{} was not found. {}",named?RulesFileName(files.preset,Season::None):files.preset,menuRules);
         rulesFile=files.rulesFile;rulesSeason=files.season;rulesSeasonWhy=files.seasonWhy;rulesPreset=files.preset;
+    }
+    {
+        const auto file=files.meshFile.filename().string(),rules=files.rulesFile.filename().string(),preset=files.ofPreset?files.preset:std::string{};
+        auto told=!files.meshFile.empty()?fmt::format("{} in use{}{}",PathText(files.meshFile),files.meshOfSeason?", the season's own":"",
+                files.meshInstead?fmt::format("; the mesh sections still in {} are not read",rules):std::string{}):
+            fmt::format("there is no {} beside {}, so {}",RulesFileName(preset,Season::None,kMeshRules),rules,
+                files.merged.meshSections?"its own mesh sections are used":"no texture is named for meshes and the settings are the defaults");
+        if(told!=menuMeshes) {SKSE::log::info("NMN mesh rules: {}",told);menuMeshes=std::move(told);}
+        meshRulesFile=file;
     }
     {
         std::string all;for(const auto& s:files.styles)all+=PathText(s.path)+"|"+s.laid+"\n";
@@ -901,7 +920,7 @@ void TakeMenuChanges() {
         const std::string_view key=c.key;
         if(key=="NMN_GrassLook"||key=="NMN_GrassRules"||key=="NMN_AreaStyles") {WriteSetting(c.key,c.text);continue;}
         if(key=="NMN_Reload") {reloadNow=true;continue;}
-        const bool slider=key!="NMN_Enabled"&&key!="NMN_TreeCards"&&key!="NMN_Season";
+        const bool slider=key!="NMN_Enabled"&&key!="NMN_Season";
         if(key=="NMN_Brightness")environment.appearance[1]=std::clamp(c.value,0.0f,4.0f);
         else if(key=="NMN_Saturation")environment.rounding[2]=std::clamp(c.value,0.0f,4.0f);
         else if(key=="NMN_TextureSaturation")environment.rounding[3]=std::clamp(c.value,0.0f,4.0f);
@@ -918,7 +937,7 @@ void PollSettings() {
     TakeMenuChanges();
     const auto now=std::chrono::steady_clock::now();
     ReloadSettings(now);
-    if(menuOn)SettingsMenu::Show({enabled,treeCardsOn,environment.appearance[1],environment.rounding[2],environment.rounding[3],ambientStrength,environment.gloss[0],environment.gloss[1],environment.gloss[3],windConstants.least,bloodAmount,seasonSetting,menuRules,mainLookName,rulesPreset,menuWork,menuReloaded,areaChoices});
+    if(menuOn)SettingsMenu::Show({enabled,environment.appearance[1],environment.rounding[2],environment.rounding[3],ambientStrength,environment.gloss[0],environment.gloss[1],environment.gloss[3],windConstants.least,bloodAmount,seasonSetting,menuRules+(meshRulesFile.empty()?std::string{}:" Meshes: "+meshRulesFile+"."),mainLookName,rulesPreset,menuWork,menuReloaded,areaChoices});
 }
 void ReloadSettings(std::chrono::steady_clock::time_point now) {
     const bool forced=std::exchange(reloadNow,false);
@@ -1153,6 +1172,7 @@ void BuildGroundTable() {
     const auto started=std::chrono::steady_clock::now();
     auto rules=rulesInUse;
     for(const auto& problem:rules.problems)SKSE::log::warn("NMN grass rules ({}): {}",PathText(rulesFile),problem);
+    for(const auto& problem:rules.meshProblems)SKSE::log::warn("NMN mesh rules: {}",problem);
     for(const auto& problem:rules.styleProblems)SKSE::log::warn("NMN area styles: {}",problem);
     if(!landTextureNamesRead) {
         FarSourceStats stats;ReadFarLandTextures(loadOrder,{},landTextureNames,stats,&regionRecords);landTextureNamesRead=true;

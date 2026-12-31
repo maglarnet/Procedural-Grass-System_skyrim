@@ -33,17 +33,18 @@ SKSE/Plugins/
   NMN_GrassSystem.ini
   NMN_GrassSystem/
     GrassRules.ini
+    MeshRules.ini
     NMN_SurfaceAtlas.dds
     GrassLooks/
     Plants/
     Areas/
 ```
 
-If you build the plugin yourself, take the DLL from `build/release`. `NMN_GrassSystem.ini` is in `dist`, and so are the first four entries of the inner `NMN_GrassSystem` folder. `Areas` holds area styles, if you have any.
+If you build the plugin yourself, take the DLL from `build/release`. `NMN_GrassSystem.ini` is in `dist`, and so are the first five entries of the inner `NMN_GrassSystem` folder. `Areas` holds the styles for areas and cities, if you have any.
 
 ## Settings
 
-With SKSE Menu Framework, the most used settings are on a page of its menu under NMN Grass System: grass on or off, wind, blood, colour, shine, which grass grows, the season, and distant trees. Point at a setting to read what it does.
+With SKSE Menu Framework, the most used settings are on a page of its menu under NMN Grass System: grass on or off, wind, blood, colour, shine, which grass grows, and the season. Point at a setting to read what it does.
 
 All settings are in `NMN_GrassSystem.ini`, each with a comment. Saved changes show in the game within about a second. A new DLL needs a restart.
 
@@ -58,7 +59,6 @@ These are worth knowing:
 | `NMN_NearFullDensityUnits` | How far full density reaches |
 | `NMN_FarGrass`, `NMN_FarGround` | Far grass, and grass colour out to the horizon |
 | `NMN_GrassShadows` | Grass casting shadows |
-| `NMN_TreeCards` | Lets this mod draw distant trees. Off by default, which leaves them to DynDOLOD or the game |
 
 If the grass costs too many frames, raise `NMN_DensitySpacingUnits` or lower `NMN_NearFullDensityUnits` first, then turn `NMN_GrassShadows` off.
 
@@ -79,7 +79,7 @@ Skyrim.esm|0x013428 = 1.0 : Meadow 80, DryStalks 12, field_poppy 5
 - Weights are shares of the mix.
 - Without a rule, grass grows where the game's own grass would. `NMN_GrassListsGrow=0` limits it to your rules.
 
-The file's comments explain the rest: seasons, regions, grass on cliffs and other meshes, and presets for several grass mods side by side.
+The file's comments explain the rest: seasons, regions, and presets for several grass mods side by side.
 
 ### A style for each area
 
@@ -87,11 +87,30 @@ Under **Which grass grows** in the menu you can give an area grass of its own, s
 
 A style is a file in `NMN_GrassSystem/Areas/<area>/<name>.ini`, and the menu lists it by its file name. `<name>.Winter.ini` beside it takes over in winter, and the other seasons work the same way. The Grass Mod Maker makes styles and packs them into a mod zip.
 
+### Cities, roofs and other objects
+
+Inside Whiterun, Solitude, Markarth, Riften and Windhelm the ground is made of placed objects (meshes), not landscape. Cliffs, mounds and roofs are meshes too. Their rules are in `NMN_GrassSystem/MeshRules.ini`, and name the texture on the mesh by file name or path:
+
+```ini
+[NMN_MeshRules]
+; <texture> = <density> : <look or plant> <weight>, <look or plant> <weight>
+WRFieldGrass01.dds = 1.0 : Meadow 80, field_poppy 20
+Thatch0?.dds = 0.6 : DryStalks 1
+```
+
+- The first rule that fits a texture decides. It holds wherever that texture is used.
+- A mesh with a ground texture grows what that ground grows, unless a rule names it.
+- A grass mod can bring its own file, `<name>_MeshRules.ini`, beside its `<name>_GrassRules.ini`. It is used instead of `MeshRules.ini`.
+- `<name>_MeshRules.Winter.ini` and the other seasons work as they do for the ground.
+- `NMN_MeshRulesLog=1` lists every mesh texture you come near in the log, to help you write rules.
+
+Cities can have styles as areas do: `Areas/Whiterun/Flowery.ini` shows in the menu under Whiterun. `Areas/General meshes/<name>.ini` is the place for styles of roofs, cliffs and other objects. The Grass Mod Maker makes both.
+
 ### Looks and plants
 
 **Looks** are the generated grasses in `GrassLooks`: Default, Meadow, Steppe, Curly, Autumn, Lawn, Storybook, Wheat, Reeds, Sedge and DryStalks. Copy one to a new name before you change it. **Plants** are the flowers, ferns and reeds in `Plants`.
 
-You don't have to write rules by hand. The Plant Generator makes looks and plants, and its Grass Mod Maker writes `GrassRules.ini`. See [its README](NMN_Plant_Generator/README.md).
+You don't have to write rules by hand. The Plant Generator makes looks and plants, and its Grass Mod Maker writes the rules for the ground, cities and other meshes. See [its README](NMN_Plant_Generator/README.md).
 
 To see your changes in the game as you save them, set `NMN_WorkFolder` in `NMN_GrassSystem.ini` to your own mod's folder, the one that holds its `SKSE` folder.
 

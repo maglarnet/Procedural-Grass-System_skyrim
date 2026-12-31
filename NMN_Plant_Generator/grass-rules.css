@@ -48,15 +48,23 @@
 .steps{display:flex;flex-wrap:wrap;gap:6px 26px;margin:0 0 16px;padding-left:18px;font-size:13px;line-height:1.5}
 .steps li{padding-left:2px}
 .workbar{margin-bottom:12px}
-#places{display:flex;flex-wrap:wrap;gap:6px}
-#places button{border-radius:18px;padding:7px 14px}
-#places button[aria-pressed=true]{background:#344f3c;color:#fff;border-color:#344f3c}
-#places .hasRules::after{content:"";display:inline-block;width:7px;height:7px;border-radius:50%;background:#c58236;margin-left:8px;vertical-align:1px}
+.placeRow{display:grid;grid-template-columns:62px 1fr;align-items:baseline;margin-bottom:8px;font-size:13px}
+.places{display:flex;flex-wrap:wrap;gap:6px}
+.places button{border-radius:18px;padding:7px 14px}
+.places button[aria-pressed=true]{background:#344f3c;color:#fff;border-color:#344f3c}
+.places .hasRules::after{content:"";display:inline-block;width:7px;height:7px;border-radius:50%;background:#c58236;margin-left:8px;vertical-align:1px}
 .workTools{display:flex;flex-wrap:wrap;align-items:center;gap:8px 16px;margin-top:10px;font-size:13px}
 .workTools select{padding:6px 8px;max-width:100%}
 #placeNote{margin:8px 0 0}
 #message{margin:0 0 12px;min-height:1.3em}
 .moreGround{display:flex;align-items:center;gap:8px;font-size:13px;margin:10px 0;cursor:pointer}
+#meshSettings{margin:14px 0 0;font-size:13px}
+#meshSettings summary{cursor:pointer;font-weight:600;padding:6px 0}
+#meshSettings label{display:flex;align-items:center;gap:8px;margin:9px 0;flex-wrap:wrap}
+#meshSettings label:has(input[type=checkbox]){flex-wrap:nowrap}
+#meshSettings input[type=checkbox]{flex:none}
+#meshSettings input[type=number]{width:74px;padding:6px}
+#meshSettings textarea{width:100%;box-sizing:border-box;font:12px/1.5 Consolas,monospace;padding:8px;resize:vertical}
 #grounds .note{margin:0 0 4px;padding:0 13px}
 #keepToArea{margin:4px 0 8px}
 #spread{display:flex;flex-wrap:wrap;align-items:center;gap:8px;margin:4px 0 14px;font-size:13px}

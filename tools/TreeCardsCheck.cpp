@@ -951,6 +951,11 @@ void CheckSeasons() {
         Require(choose("",Season::Winter).text=="b"&&choose("",Season::Summer).text=="a"&&choose("",Season::None).text=="a"&&!choose("",Season::None).preset,"rules preset: none, the plain files as before");
         const auto missing=choose("Gone",Season::Winter),half=choose("Snow",Season::Summer);
         Require(missing.text=="b"&&!missing.preset&&missing.season&&half.text=="a"&&!half.preset,"rules preset: one without a file for now leaves the plain files");
+        disk={{"MeshRules.ini","m"},{"Lawn_MeshRules.ini","n"},{"Lawn_MeshRules.Winter.ini","o"},{"Lawn_GrassRules.ini","c"}};
+        auto meshes=[&](const char* preset,Season season){return ChooseRules(preset,season,[&](const std::string& name){const auto it=disk.find(name);return it==disk.end()?std::string{}:it->second;},kMeshRules);};
+        Require(RulesFileName("Lawn",Season::Winter,kMeshRules)=="Lawn_MeshRules.Winter.ini"&&RulesFileName("",Season::None,kMeshRules)=="MeshRules.ini"&&RulesPresetOf("Lawn_MeshRules.ini").empty(),"mesh rules: their files' names");
+        Require(meshes("Lawn",Season::Winter).text=="o"&&meshes("Lawn",Season::Winter).season&&meshes("Lawn",Season::Summer).text=="n"&&meshes("Lawn",Season::Summer).preset&&
+            meshes("Gone",Season::Winter).text=="m"&&!meshes("Gone",Season::Winter).preset&&meshes("",Season::None).text=="m","mesh rules: the grass mod's for the season, else its own, else the shared file");
         disk.clear();const auto none=choose("Lawn",Season::Winter);Require(none.file=="GrassRules.ini"&&none.text.empty()&&!none.preset&&!none.season,"rules preset: no file at all, GrassRules.ini's name and no text");
     }
     Require(s.skipAutoTrees&&s.skipAutoLand&&!s.ignoreAutoWinter,"seasons: winter's own formswap settings read");
