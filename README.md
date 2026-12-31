@@ -15,7 +15,9 @@ Licensed under the **GNU General Public License, version 3 only (GPL-3.0-only)**
 
 ## Requirements
 
-- Skyrim Special Edition 1.6 or 1.7 (the AE versions), with the matching [SKSE](https://skse.silverlock.org/). On 1.5.97 and in VR the plugin does nothing and says so in its log.
+- Skyrim Special Edition 1.6 or 1.7 (the AE versions), with the matching [SKSE](https://skse.silverlock.org/).
+- Skyrim 1.5.97 is supported experimentally: it has not been tested in the game yet.
+- Skyrim VR is not supported. The plugin does nothing there and says so in its log.
 - [Address Library for SKSE Plugins](https://www.nexusmods.com/skyrimspecialedition/mods/32444).
 - Optional: [SKSE Menu Framework](https://www.nexusmods.com/skyrimspecialedition/mods/120352) for the in-game settings page.
 - Optional: Seasons of Skyrim. The grass then follows its seasons.

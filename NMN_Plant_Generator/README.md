@@ -2,11 +2,11 @@
 
 Design plants and grasses for NMN Grass System, and choose which ground grows them. It runs in your browser, offline, and needs nothing installed.
 
-Unpack the folder, keep its files together, and open **index.html** in a desktop browser with WebGL 2.
+Unpack the folder, keep its files together, and open **Plant generator.html** in a desktop browser with WebGL 2.
 
 There are two pages:
 
-- **Plant Generator** (`index.html`) makes the plants, the grass looks and the surface detail they share.
+- **Plant Generator** (`Plant generator.html`) makes the plants, the grass looks and the surface detail they share.
 - **Grass Mod Maker** (`grass-mod-maker.html`, also linked in the generator's header) decides what grows on the ground, in the walled cities, and on roofs, cliffs and other objects.
 
 They make these files:
@@ -148,8 +148,8 @@ Thin petals and stems shrink away when a mesh is simplified, so a field of the p
 
 It makes three kinds of mod:
 
-- **An area style** changes the grass of one area, such as a red Fall Forest or a flowery Tundra. Players pick it for that area in the in-game menu and keep their grass mod everywhere else. This needs NMN Grass System 0.2.65 or later.
-- **A city or mesh style** does the same for one walled city, such as a flowery Whiterun, or for roofs, cliffs and other objects. This needs NMN Grass System 0.2.66 or later.
+- **An area style** changes the grass of one area, such as a red Fall Forest or a flowery Tundra. Players pick it for that area in the in-game menu and keep their grass mod everywhere else.
+- **A city or mesh style** does the same for one walled city, such as a flowery Whiterun, or for roofs, cliffs and other objects.
 - **A whole grass mod** decides the grass of the whole world.
 
 The two rows at the top are the places you can work on: **Ground** for the landscape, **Meshes** for cities and objects.

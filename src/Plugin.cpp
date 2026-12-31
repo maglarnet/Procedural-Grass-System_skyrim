@@ -2776,10 +2776,11 @@ bool InGame(std::uintptr_t at) {
     const auto* nt=reinterpret_cast<const IMAGE_NT_HEADERS64*>(base+dos->e_lfanew);
     return at>=base&&at<base+nt->OptionalHeader.SizeOfImage;
 }
-std::uintptr_t FindCall(const char* name,REL::RelocationID caller,std::ptrdiff_t ae16,std::ptrdiff_t ae17,std::uint64_t targetAE) {
+struct CallOffsets {std::ptrdiff_t se,ae16,ae17;};
+std::uintptr_t FindCall(const char* name,REL::RelocationID caller,CallOffsets offsets,REL::RelocationID callee) {
     const auto runtime=REL::Module::get().version();
-    const auto offset=runtime>=REL::Version{1,7,0,0}?ae17:ae16;
-    const auto start=caller.address();const auto target=REL::ID(targetAE).address();
+    const auto offset=REL::Module::IsSE()?offsets.se:runtime>=REL::Version{1,7,0,0}?offsets.ae17:offsets.ae16;
+    const auto start=caller.address();const auto target=callee.address();
     const auto goes=CallTarget(start+offset);
     if(goes!=0&&(goes==target||!InGame(goes))) {
         SKSE::log::info("NMN {}: runtime {}, the call at +0x{:X}{}",name,runtime.string("."),offset,goes!=target?" - another plugin patched it first and is chained":"");
@@ -2797,7 +2798,7 @@ std::vector<std::uintptr_t> FindCallsIn(const char* name,REL::RelocationID funct
     const std::ptrdiff_t length=target>start&&target-start<0x2000?static_cast<std::ptrdiff_t>(target-start):0x1000;
     std::vector<std::uintptr_t> found;
     for(std::ptrdiff_t i=0;i+5<=length;++i)if(CallTarget(start+i)==target)found.push_back(start+i);
-    if(runtime<REL::Version{1,7,0,0})for(auto offset:known16) {
+    if(REL::Module::IsAE()&&runtime<REL::Version{1,7,0,0})for(auto offset:known16) {
         const auto goes=offset+5<=length?CallTarget(start+offset):0;
         if(goes!=0&&goes!=target&&!InGame(goes))found.push_back(start+offset);
     }
@@ -2806,9 +2807,9 @@ std::vector<std::uintptr_t> FindCallsIn(const char* name,REL::RelocationID funct
     SKSE::log::info("NMN {}: runtime {}, {} call{} in 0x{:X} bytes{}{}",name,runtime.string("."),found.size(),found.size()==1?"":"s",length,found.empty()?"":": ",where);
     return found;
 }
-std::uintptr_t FindDrawAfterSetup(const char* name,std::uint64_t functionAE,std::uint64_t setupAE,std::uint64_t drawAE) {
+std::uintptr_t FindDrawAfterSetup(const char* name,REL::RelocationID function,REL::RelocationID setupId,REL::RelocationID drawId) {
     const auto runtime=REL::Module::get().version();
-    const auto start=REL::ID(functionAE).address(),setup=REL::ID(setupAE).address(),draw=REL::ID(drawAE).address();
+    const auto start=function.address(),setup=setupId.address(),draw=drawId.address();
     std::uintptr_t at=0;int count=0;
     for(std::ptrdiff_t i=0;i+5<=0x3000;++i)if(CallTarget(start+i)==setup){at=start+i;++count;}
     if(count!=1) {SKSE::log::warn("NMN fog pass {}: runtime {}, {} calls to its setup; not patched",name,runtime.string("."),count);return 0;}
@@ -2838,14 +2839,14 @@ void Install() {
     const auto compileStart=std::chrono::steady_clock::now();std::string compileError;
     if(!PreparePrograms(compileError)) {SKSE::log::error("NMN shader preparation failed; no hooks installed: {}",compileError);return;}
     SKSE::log::info("NMN shader bytecode prepared during data loading in {:.2f} ms; device resources deferred to render thread",std::chrono::duration<double,std::milli>(std::chrono::steady_clock::now()-compileStart).count());
-    const auto update=FindCall("Main_Update",REL::RelocationID(35551,36544),0x160,0x160,36564);
-    const auto draw=FindCall("Main_RenderWorld",REL::RelocationID(35560,36559),0x841,0x85E,107142);
+    const auto update=FindCall("Main_Update",REL::RelocationID(35551,36544),{0x11F,0x160,0x160},REL::RelocationID(35565,36564));
+    const auto draw=FindCall("Main_RenderWorld",REL::RelocationID(35560,36559),{0x831,0x841,0x85E},REL::RelocationID(100424,107142));
     if(!update||!draw) {SKSE::log::error("NMN hook validation failed: no hooks installed, the game is unchanged");return;}
     SKSE::AllocTrampoline(512);
     UpdateHook::original=SKSE::GetTrampoline().write_call<5>(update,UpdateHook::Thunk);
     WorldHook::original=SKSE::GetTrampoline().write_call<5>(draw,WorldHook::Thunk);
     hooksInstalled=true;
-    if(const auto decals=FindCall("FinishAccumulating_Standard decals",REL::RelocationID(99938,106583),0x308,0x308,106587)) {
+    if(const auto decals=FindCall("FinishAccumulating_Standard decals",REL::RelocationID(99938,106583),{0x319,0x308,0x308},REL::RelocationID(99942,106587))) {
         DecalsHook::original=SKSE::GetTrampoline().write_call<5>(decals,DecalsHook::Thunk);decalsHooked=true;
     } else SKSE::log::warn("NMN draw stage: the call to the blended decals was not found; the grass draws after the world pass");
     {
@@ -2856,15 +2857,15 @@ void Install() {
             effectsHooked=true;
         } else SKSE::log::warn("NMN draw stage: {} calls to the game's effects found (1 or 2 expected); the grass colour draws after the world pass",sites.size());
     }
-    if(const auto shadows=FindCall("Main_RenderShadowMaps",REL::RelocationID(35560,36559),0x2EC,0x30A,107133)) {
+    if(const auto shadows=FindCall("Main_RenderShadowMaps",REL::RelocationID(35560,36559),{0x2EC,0x2EC,0x30A},REL::RelocationID(100415,107133))) {
         ShadowMapsHook::original=SKSE::GetTrampoline().write_call<5>(shadows,ShadowMapsHook::Thunk);
         SunShadow::NoteHook(true);shadowHooked=true;
     } else SKSE::log::warn("NMN shadows: the call to the game's shadow-map pass was not found; the grass draws in the sun");
     {
-        constexpr std::uint64_t renderSSAO=107245;
-        if(const auto at=FindDrawAfterSetup("SAOFog",renderSSAO,108781,107733)) {CompositeDrawHook<true,0>::original=SKSE::GetTrampoline().write_call<5>(at,CompositeDrawHook<true,0>::Thunk);compositeHooked=true;}
-        if(const auto at=FindDrawAfterSetup("Fog",renderSSAO,108780,107733)) {CompositeDrawHook<true,1>::original=SKSE::GetTrampoline().write_call<5>(at,CompositeDrawHook<true,1>::Thunk);compositeHooked=true;}
-        if(const auto at=FindDrawAfterSetup("SAO",renderSSAO,108779,107733))CompositeDrawHook<false,2>::original=SKSE::GetTrampoline().write_call<5>(at,CompositeDrawHook<false,2>::Thunk);
+        const REL::RelocationID renderSSAO(100520,107245),imageDraw(100951,107733);
+        if(const auto at=FindDrawAfterSetup("SAOFog",renderSSAO,REL::RelocationID(101698,108781),imageDraw)) {CompositeDrawHook<true,0>::original=SKSE::GetTrampoline().write_call<5>(at,CompositeDrawHook<true,0>::Thunk);compositeHooked=true;}
+        if(const auto at=FindDrawAfterSetup("Fog",renderSSAO,REL::RelocationID(101697,108780),imageDraw)) {CompositeDrawHook<true,1>::original=SKSE::GetTrampoline().write_call<5>(at,CompositeDrawHook<true,1>::Thunk);compositeHooked=true;}
+        if(const auto at=FindDrawAfterSetup("SAO",renderSSAO,REL::RelocationID(101696,108779),imageDraw))CompositeDrawHook<false,2>::original=SKSE::GetTrampoline().write_call<5>(at,CompositeDrawHook<false,2>::Thunk);
     }
     {
         const auto base=REL::Module::get().base();const auto text=REL::Module::get().segment(REL::Segment::textx);
@@ -2877,7 +2878,7 @@ void Install() {
     }
     SKSE::log::info("NMN terrain scheduling: permutation-preserving pending bitsets; word-level resolved/ineligible skips; cached conservative circle-row masks; mask building shares generation budget");
     SKSE::log::info("NMN resident streaming: stable root/tile GPU slots; incremental insert/retire/refine; consecutive updates coalesced; full snapshot only at reset, new storage or missed update history");
-    SKSE::log::info("NMN near/far prototype: AE {}; native grass capture hooks disabled; loaded LAND near domain; far source read per worldspace from the active load order (far grass {}); fourth GPU LOD from 16000 to 24000 units; {} to {} near blades/clump; height {} to {}; debug LOD {} scale {}; sky light {} fog {}; post-world indirect draw with motion vectors; no shadows",REL::Module::get().version().string("."),farGrass,limits.nearBlades,limits.farBlades,limits.heightMin,limits.heightMax,debugLod,debugScale,useSkyLighting,useSkyFog);
+    SKSE::log::info("NMN near/far prototype: runtime {}; native grass capture hooks disabled; loaded LAND near domain; far source read per worldspace from the active load order (far grass {}); fourth GPU LOD from 16000 to 24000 units; {} to {} near blades/clump; height {} to {}; debug LOD {} scale {}; sky light {} fog {}; post-world indirect draw with motion vectors; no shadows",REL::Module::get().version().string("."),farGrass,limits.nearBlades,limits.farBlades,limits.heightMin,limits.heightMax,debugLod,debugScale,useSkyLighting,useSkyFog);
     SKSE::log::info("NMN clump spread: {}",terrainSpread?fmt::format("new clumps are born spread over {} units along the surface under them, with no check of the ground round them; the ground pass (at most {} an update within {} units) fits only clumps born as one stem",rootSpread,groundBudget,groundRange):std::string{"off, every clump one stem (NMN_TerrainSpread=0)"});
     SKSE::log::info("NMN density prototype: enabled {}, spacing {} units, range {}, max generated {}, probes/update {}, soft budget {} ms; loaded terrain tiles, blended grass mask, water/slope/collision rejection; native instance counts and GRAS density values unused",generateDensity,densitySettings.spacing,densitySettings.range,densitySettings.maxGenerated,densitySettings.probes,densitySettings.milliseconds);
 }
@@ -2905,7 +2906,11 @@ SKSEPluginLoad(const SKSE::LoadInterface* skse) {
     SKSE::Init(skse,false);
     SKSE::log::info("NMN_GrassSystem v{}",SKSE::PluginDeclaration::GetSingleton()->GetVersion().string("-"));
     if(REL::Module::IsVR()) {SKSE::log::error("NMN Grass System does not draw in Skyrim VR yet (stereo rendering is on its to-do list); nothing was installed");return false;}
-    if(!REL::Module::IsAE()) {SKSE::log::error("NMN Grass System runs on Skyrim AE 1.6 and 1.7; runtime {} is not audited yet; nothing was installed",REL::Module::get().version().string("."));return false;}
+    if(!REL::Module::IsAE()) {
+        const auto runtime=REL::Module::get().version();
+        if(runtime!=REL::Version{1,5,97,0}) {SKSE::log::error("NMN Grass System runs on Skyrim 1.5.97, 1.6 and 1.7; this is {}; nothing was installed",runtime.string("."));return false;}
+        SKSE::log::warn("NMN Grass System: Skyrim 1.5.97 is supported experimentally; if something goes wrong, please send this log");
+    }
     auto* messaging=SKSE::GetMessagingInterface();if(!messaging)return false;
     if(auto* serialization=SKSE::GetSerializationInterface()) {
         serialization->SetUniqueID(kSaveId);
