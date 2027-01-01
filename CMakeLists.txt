@@ -22,7 +22,7 @@ target_compile_definitions(NMN_GrassGPU PUBLIC NOMINMAX WIN32_LEAN_AND_MEAN)
 target_link_libraries(NMN_GrassGPU PUBLIC d3d11 d3dcompiler dxguid)
 
 if(NMN_BUILD_PLUGIN)
-  # VR is compiled in, but the plugin does not draw there yet and refuses to load.
+  # One DLL for SE, AE and VR. In VR both eyes are drawn from one selection (src/Stereo.h).
   set(ENABLE_SKYRIM_SE ON CACHE BOOL "" FORCE)
   set(ENABLE_SKYRIM_AE ON CACHE BOOL "" FORCE)
   set(ENABLE_SKYRIM_VR ON CACHE BOOL "" FORCE)

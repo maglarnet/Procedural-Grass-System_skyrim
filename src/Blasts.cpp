@@ -14,6 +14,8 @@
 namespace NMN::Grass::Blasts {
 namespace {
 using Clock=std::chrono::steady_clock;
+// Skyrim VR has one more virtual function in TESObjectREFR, so every slot after it is one further.
+std::size_t VRSlot() {return REL::Module::IsVR()?1:0;}
 struct Seen {float x{},y{},z{},radius{},force{};bool underwater{},chain{};std::uint32_t form{},base{};RE::TESForm* baseForm{};RE::MagicItem* spell{};Clock::time_point when;};
 struct Hit {float x{},y{},z{};std::uint32_t projectile{};RE::BGSProjectile* base{};RE::BGSExplosion* explosion{};RE::MagicItem* spell{};Contact::Shot shot{};bool actor{},flame{};Clock::time_point when;};
 struct Blast {float x{},y{},groundZ{},slope[2]{},strength{},radius{};Contact::BlastFront front;float age{},swept{};};
@@ -103,7 +105,7 @@ struct ImpactHook {
     static inline REL::Relocation<decltype(Thunk)> original;
     static Hook Install(const char* what) {
         REL::Relocation<std::uintptr_t> vtable{T::VTABLE[0]};
-        original=vtable.write_vfunc(0xBD,Thunk);
+        original=vtable.write_vfunc(0xBD+Blasts::VRSlot(),Thunk);
         return {what,original.address()};
     }
 };
@@ -180,12 +182,12 @@ std::vector<Hook> Install() {
     std::vector<Hook> done;
     {
         REL::Relocation<std::uintptr_t> vtable{RE::VTABLE_Explosion[0]};
-        UpdateHook<false>::original=vtable.write_vfunc(0xA3,UpdateHook<false>::Thunk);
+        UpdateHook<false>::original=vtable.write_vfunc(0xA3+VRSlot(),UpdateHook<false>::Thunk);
         done.push_back({"Explosion::Update (0xA3)",UpdateHook<false>::original.address()});
     }
     {
         REL::Relocation<std::uintptr_t> vtable{RE::VTABLE_ChainExplosion[0]};
-        UpdateHook<true>::original=vtable.write_vfunc(0xA3,UpdateHook<true>::Thunk);
+        UpdateHook<true>::original=vtable.write_vfunc(0xA3+VRSlot(),UpdateHook<true>::Thunk);
         done.push_back({"ChainExplosion::Update (0xA3)",UpdateHook<true>::original.address()});
     }
     done.push_back(ImpactHook<RE::MissileProjectile>::Install("MissileProjectile::AddImpact (0xBD)"));
@@ -195,7 +197,7 @@ std::vector<Hook> Install() {
     done.push_back(ImpactHook<RE::FlameProjectile>::Install("FlameProjectile::AddImpact (0xBD)"));
     {
         REL::Relocation<std::uintptr_t> vtable{RE::VTABLE_Hazard[0]};
-        HazardHook::original=vtable.write_vfunc(0xA2,HazardHook::Thunk);
+        HazardHook::original=vtable.write_vfunc(0xA2+VRSlot(),HazardHook::Thunk);
         done.push_back({"Hazard::Initialize (0xA2)",HazardHook::original.address()});
     }
     return done;

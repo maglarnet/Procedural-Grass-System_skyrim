@@ -348,7 +348,7 @@ bool Pipeline::DrawSelected(ID3D11DeviceContext* context,ID3D11RenderTargetView*
     return RunAndDraw(context,color,depth,view,input,reversed,error,DrawPass::ColourOnly,viewport);
 }
 bool Pipeline::DrawGenerated(ID3D11DeviceContext* context,ID3D11RenderTargetView* color,ID3D11DepthStencilView* depth,
-    const World& world,const View& view,const Constants& input,bool reversed,std::string& error,DrawPass pass) {
+    const World& world,const View& view,const Constants& input,bool reversed,std::string& error,DrawPass pass,const D3D11_VIEWPORT* viewport) {
     if(!Ready(context,color,depth,world.Configuration(),error))return false;
     if(uploadedWorld_!=&world||uploadedRevision_!=world.Revision()) {
         bool full=uploadedWorld_!=&world||uploadedTopology_!=world.Topology();
@@ -364,12 +364,17 @@ bool Pipeline::DrawGenerated(ID3D11DeviceContext* context,ID3D11RenderTargetView
         if(full) {const auto snapshot=world.Capture();if(!selection_.Upload(context,snapshot,error))return false;++uploads_;}
         uploadedWorld_=&world;uploadedTopology_=world.Topology();uploadedRevision_=world.Revision();
     }
-    return RunAndDraw(context,color,depth,view,input,reversed,error,pass);
+    return RunAndDraw(context,color,depth,view,input,reversed,error,pass,viewport);
+}
+bool Pipeline::DrawAgain(ID3D11DeviceContext* context,ID3D11RenderTargetView* color,ID3D11DepthStencilView* depth,
+    const View& view,const Constants& input,bool reversed,std::string& error,DrawPass pass,const D3D11_VIEWPORT* viewport) {
+    if(!context||!depth||!selectionReady_||selection_.RootCount()==0)return true;
+    return RunAndDraw(context,color,depth,view,input,reversed,error,pass,viewport,true);
 }
 void Pipeline::StagePlacement(const Limits& limits,Snapshot&& snapshot,bool validated) {stagedLimits_=limits;pending_=std::move(snapshot);hasPending_=true;pendingValidated_=validated;}
 void Pipeline::ClearPlacement() {pending_={};hasPending_=false;selection_.Clear();staging_={};}
 bool Pipeline::DrawStaged(ID3D11DeviceContext* context,ID3D11RenderTargetView* color,ID3D11DepthStencilView* depth,
-    const View& view,const Constants& input,bool reversed,std::string& error,DrawPass pass) {
+    const View& view,const Constants& input,bool reversed,std::string& error,DrawPass pass,const D3D11_VIEWPORT* viewport) {
     if(!Ready(context,color,depth,stagedLimits_,error))return false;
     if(hasPending_) {
         ComPtr<ID3D11Device> device;context->GetDevice(&device);
@@ -385,11 +390,11 @@ bool Pipeline::DrawStaged(ID3D11DeviceContext* context,ID3D11RenderTargetView* c
         if(swapped) {staging_.completed=true;++uploads_;}
     }
     if(selection_.RootCount()==0)return true;
-    return RunAndDraw(context,color,depth,view,input,reversed,error,pass);
+    return RunAndDraw(context,color,depth,view,input,reversed,error,pass,viewport);
 }
 bool Pipeline::RunAndDraw(ID3D11DeviceContext* context,ID3D11RenderTargetView* color,ID3D11DepthStencilView* depth,
-    const View& view,const Constants& input,bool reversed,std::string& error,DrawPass pass,const D3D11_VIEWPORT* viewport) {
-    const bool select=pass!=DrawPass::ColourOnly;
+    const View& view,const Constants& input,bool reversed,std::string& error,DrawPass pass,const D3D11_VIEWPORT* viewport,bool again) {
+    const bool select=pass!=DrawPass::ColourOnly&&!again;
     if(select)telemetry_.Poll(context);
     StateGuard restore(context);
     context->SetPredication(nullptr,FALSE);

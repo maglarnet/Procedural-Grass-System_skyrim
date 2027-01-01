@@ -44,6 +44,7 @@
 #include "WorkFolder.h"
 #include "FarSource.h"
 #include "SimulationClock.h"
+#include "Stereo.h"
 #include <bit>
 #include <limits>
 #include <optional>
@@ -277,7 +278,22 @@ void ApplyLook(const LookValues& v,Limits& l,Constants& c) {
     c.head[0]=1-v.headLength;c.head[1]=v.headWidth;c.head[2]=v.stemWidth;c.head[3]=v.seedHeads;
     copy(v.head,c.headGreen);copy(v.dryHead,c.headDry);c.stiffness[0]=v.stiffness*windStiffness;
 }
-struct Camera {View view;bool valid{};};
+// Skyrim VR: view holds both eyes and is what the grass is selected from; eye holds the two the grass is drawn for.
+struct Camera {View view;bool valid{};unsigned eyes=1;std::array<View,2> eye{};};
+// What this frame is drawn for: the screen, or the two halves of Skyrim VR's target. Render fills it.
+struct EyeDraw {View view;D3D11_VIEWPORT viewport{};};
+unsigned eyeCount=1;std::array<EyeDraw,2> eyeDraws;
+void ForEye(Constants& constants,unsigned eye) {
+    if(eyeCount<2)return;
+    const auto& v=eyeDraws[eye].view;
+    std::memcpy(constants.view,v.view.data(),64);std::memcpy(constants.projection,v.projection.data(),64);
+    if(constants.motion[1]>0.5f) {std::memcpy(constants.viewProjNow,v.viewProjNow.data(),64);std::memcpy(constants.viewProjPrev,v.viewProjPrev.data(),64);}
+}
+D3D11_VIEWPORT HalfOf(D3D11_VIEWPORT full,unsigned eye) {
+    const float half=std::floor(full.Width*0.5f);
+    full.TopLeftX+=eye?half:0.0f;full.Width=eye?full.Width-half:half;
+    return full;
+}
 Camera before;
 unsigned logFrames{};
 unsigned lastFrame=~0u;
@@ -1422,21 +1438,50 @@ std::optional<FarSourceRequest> MakeFarRequest(RE::TESWorldSpace* space) {
     request.hasDefaultWater=std::isfinite(request.defaultWater)&&std::abs(request.defaultWater)<4000000;
     return request;
 }
+bool ReadEye(View& v,std::uint32_t eye) {
+    auto* state=RE::BSGraphics::RendererShadowState::GetSingleton();
+    if(!state)return false;
+    auto fill=[&](auto& rt) {
+        const auto data=rt.cameraData.getEye(eye);const auto adjust=rt.posAdjust.getEye(eye);
+        static_assert(sizeof(data.viewMat)==sizeof(v.view));static_assert(sizeof(data.projMat)==sizeof(v.projection));
+        std::memcpy(v.view.data(),&data.viewMat,sizeof(v.view));std::memcpy(v.projection.data(),&data.projMat,sizeof(v.projection));
+        static_assert(sizeof(data.viewProjMatrixUnjittered)==sizeof(v.viewProjNow)&&sizeof(data.previousViewProjMatrixUnjittered)==sizeof(v.viewProjPrev));
+        std::memcpy(v.viewProjNow.data(),&data.viewProjMatrixUnjittered,sizeof(v.viewProjNow));
+        std::memcpy(v.viewProjPrev.data(),&data.previousViewProjMatrixUnjittered,sizeof(v.viewProjPrev));
+        const auto previous=rt.previousPosAdjust.getEye(eye);v.previousAdjust={previous.x,previous.y,previous.z};
+        v.adjust={adjust.x,adjust.y,adjust.z};
+    };
+    if(REL::Module::IsVR())fill(state->GetVRRuntimeData());else fill(state->GetRuntimeData());
+    return true;
+}
+// Skyrim VR: the two eyes stand beside the world-root camera, each with a frustum of its own.
+Camera ReadEyes(const View& first) {
+    Camera result;
+    View left=first,right=first;
+    if(!ReadEye(right,1))return result;
+    bool finite=Valid(right.adjust)&&Valid(right.previousAdjust)&&Valid(left.previousAdjust);
+    for(float x:right.view)finite=finite&&std::isfinite(x);
+    for(float x:right.projection)finite=finite&&std::isfinite(x);
+    if(!finite)return result;
+    Stereo::ShareAdjust(right,left);
+    if(!Stereo::Combine(left,right,result.view))return result;
+    left.position=right.position=result.view.position;
+    result.view.cull=true;result.eyes=2;result.eye={left,right};result.valid=true;
+    return result;
+}
 Camera ReadCamera() {
     Camera result;
-    auto* state=RE::BSGraphics::RendererShadowState::GetSingleton();
     auto* root=RE::Main::WorldRootCamera();
-    if(!state||!root)return result;
-    auto& rt=state->GetRuntimeData();const auto data=rt.cameraData.getEye();const auto adjust=rt.posAdjust.getEye();
     auto& v=result.view;
-    static_assert(sizeof(data.viewMat)==sizeof(v.view));static_assert(sizeof(data.projMat)==sizeof(v.projection));
-    std::memcpy(v.view.data(),&data.viewMat,sizeof(v.view));std::memcpy(v.projection.data(),&data.projMat,sizeof(v.projection));
-    static_assert(sizeof(data.viewProjMatrixUnjittered)==sizeof(v.viewProjNow)&&sizeof(data.previousViewProjMatrixUnjittered)==sizeof(v.viewProjPrev));
-    std::memcpy(v.viewProjNow.data(),&data.viewProjMatrixUnjittered,sizeof(v.viewProjNow));
-    std::memcpy(v.viewProjPrev.data(),&data.previousViewProjMatrixUnjittered,sizeof(v.viewProjPrev));
-    const auto previous=rt.previousPosAdjust.getEye();v.previousAdjust={previous.x,previous.y,previous.z};
-    v.adjust={adjust.x,adjust.y,adjust.z};
+    if(!root||!ReadEye(v,0))return result;
+    const auto adjust=v.adjust;
     const auto p=root->world.translate;v.position={p.x,p.y,p.z};
+    if(REL::Module::IsVR()) {
+        bool finite=Valid(v.adjust)&&Valid(v.position)&&std::abs(v.projection[11])>0.5f;
+        for(float x:v.view)finite=finite&&std::isfinite(x);
+        for(float x:v.projection)finite=finite&&std::isfinite(x);
+        return finite?ReadEyes(v):result;
+    }
     const auto& r=root->world.rotate.entry;const auto& f=root->GetRuntimeData2().viewFrustum;
     const float delta=(p.x-adjust.x)*(p.x-adjust.x)+(p.y-adjust.y)*(p.y-adjust.y)+(p.z-adjust.z)*(p.z-adjust.z);
     const float facing=v.view[2]*r[0][0]+v.view[6]*r[1][0]+v.view[10]*r[2][0];
@@ -1451,9 +1496,11 @@ DepthWay DepthFor(ID3D11DeviceContext* context,const View& view) {
     auto* state=RE::BSGraphics::RendererShadowState::GetSingleton();
     if(values&&state&&context) {
         using Mode=RE::BSGraphics::DepthStencilDepthMode;
-        const auto& rt=state->GetRuntimeData();const auto mode=rt.depthStencilDepthMode;
+        const bool vr=REL::Module::IsVR();
+        const auto mode=vr?state->GetVRRuntimeData().depthStencilDepthMode:state->GetRuntimeData().depthStencilDepthMode;
+        const bool settled=vr?state->GetVRRuntimeData().stateUpdateFlags.none(RE::BSGraphics::ShaderFlags::DIRTY_DEPTH_MODE):state->GetRuntimeData().stateUpdateFlags.none(RE::BSGraphics::ShaderFlags::DIRTY_DEPTH_MODE);
         ID3D11DepthStencilState* bound=nullptr;UINT reference=0;
-        if((mode==Mode::kTest||mode==Mode::kTestWrite)&&rt.stateUpdateFlags.none(RE::BSGraphics::ShaderFlags::DIRTY_DEPTH_MODE))
+        if((mode==Mode::kTest||mode==Mode::kTestWrite)&&settled)
             context->OMGetDepthStencilState(&bound,&reference);
         if(bound) {
             D3D11_DEPTH_STENCIL_DESC d{};bound->GetDesc(&d);bound->Release();
@@ -2295,10 +2342,10 @@ void RenderTrees(RE::BSGraphics::Renderer* renderer,ID3D11Device* device,ID3D11D
     }
     treeCrownEnd=crowns.end;
     if(drawPass==DrawPass::DepthOnly) {
-        DrawTreeCards(context,nullptr,nullptr,depth,constants,light,crowns,sway,hidden,way,nullptr);
+        for(unsigned eye=0;eye<eyeCount;++eye) {Constants c=constants;ForEye(c,eye);DrawTreeCards(context,nullptr,nullptr,depth,c,light,crowns,sway,hidden,way,eyeCount>1?&eyeDraws[eye].viewport:nullptr);}
         treePass.valid=true;treePass.frame=frame;treePass.constants=constants;treePass.sway=sway;treePass.hidden=hidden;treePass.way=way;treePass.viewport=viewport;
         treePass.shadow=shadow;treePass.light=light;treePass.crowns=crowns;
-    } else DrawTreeCards(context,color,motion,depth,constants,light,crowns,sway,hidden,way,nullptr,false,&shadow);
+    } else for(unsigned eye=0;eye<eyeCount;++eye) {Constants c=constants;ForEye(c,eye);DrawTreeCards(context,color,motion,depth,c,light,crowns,sway,hidden,way,eyeCount>1?&eyeDraws[eye].viewport:nullptr,false,&shadow);}
 }
 void RenderTreeColour(RE::BSGraphics::State* graphics,RE::BSGraphics::Renderer* renderer) {
     if(!treePass.valid)return;
@@ -2308,7 +2355,18 @@ void RenderTreeColour(RE::BSGraphics::State* graphics,RE::BSGraphics::Renderer* 
     auto* color=reinterpret_cast<ID3D11RenderTargetView*>(rt.renderTargets[RE::RENDER_TARGETS::kMAIN].RTV);
     auto* depth=reinterpret_cast<ID3D11DepthStencilView*>(renderer->GetDepthStencilData().depthStencils[RE::RENDER_TARGETS_DEPTHSTENCIL::kMAIN].views[0]);
     ID3D11RenderTargetView* motion=treePass.constants.motion[1]>0.5f?MotionTarget(color,reinterpret_cast<ID3D11RenderTargetView*>(rt.renderTargets[RE::RENDER_TARGETS::kMOTION_VECTOR].RTV)):nullptr;
-    DrawTreeCards(context,color,motion,depth,treePass.constants,treePass.light,treePass.crowns,treePass.sway,treePass.hidden,treePass.way,&treePass.viewport,true,&treePass.shadow);
+    for(unsigned eye=0;eye<eyeCount;++eye) {
+        Constants c=treePass.constants;ForEye(c,eye);
+        DrawTreeCards(context,color,motion,depth,c,treePass.light,treePass.crowns,treePass.sway,treePass.hidden,treePass.way,eyeCount>1?&eyeDraws[eye].viewport:&treePass.viewport,true,&treePass.shadow);
+    }
+}
+// The far ground, once for each eye.
+bool DrawFarGround(ID3D11DeviceContext* context,ID3D11RenderTargetView* color,ID3D11ShaderResourceView* sceneDepth,const Constants& constants,bool reversed,std::string& error) {
+    for(unsigned eye=0;eye<eyeCount;++eye) {
+        Constants c=constants;ForEye(c,eye);
+        if(!farGround.Draw(context,color,sceneDepth,eyeDraws[eye].view,c,farGroundMode,reversed,error,&eyeDraws[eye].viewport))return false;
+    }
+    return true;
 }
 void LogTufts() {if(const auto why=farGround.TakeTuftError();!why.empty())SKSE::log::error("{}; the far ground is painted without tufts",why);}
 void Render() {
@@ -2326,6 +2384,12 @@ void Render() {
     auto* graphics=RE::BSGraphics::State::GetSingleton();
     if(!graphics||lastFrame==graphics->GetFrameCount())return;
     const DepthWay way=DepthFor(context,camera.view);
+    {
+        D3D11_VIEWPORT full{};UINT count=1;context->RSGetViewports(&count,&full);
+        eyeCount=camera.eyes;
+        if(eyeCount>1)for(unsigned eye=0;eye<2;++eye)eyeDraws[eye]={camera.eye[eye],HalfOf(full,eye)};
+        else eyeDraws[0]={camera.view,full};
+    }
     const bool stepCapture=capturedFrame!=graphics->GetFrameCount();capturedFrame=graphics->GetFrameCount();
     if(stepCapture&&enabled&&sceneCaptureMode&&!sceneCapture.Failed()) {
         StateGuard guard(context);std::string captureError;
@@ -2541,7 +2605,7 @@ void Render() {
             groundConstants.camera[0]=camera.view.position.x;groundConstants.camera[1]=camera.view.position.y;groundConstants.camera[2]=camera.view.position.z;
             auto* sceneDepth=reinterpret_cast<ID3D11ShaderResourceView*>(renderer->GetDepthStencilData().depthStencils[RE::RENDER_TARGETS_DEPTHSTENCIL::kMAIN].depthSRV);
             if(drawPass==DrawPass::DepthOnly) {colourPass.ground=true;colourPass.groundConstants=groundConstants;}
-            else if(!farGround.Draw(context,color,sceneDepth,camera.view,groundConstants,farGroundMode,way.values,error,&viewport)) {farGroundFailed=true;SKSE::log::error("NMN far ground disabled: {}",error);error.clear();}
+            else if(!DrawFarGround(context,color,sceneDepth,groundConstants,way.values,error)) {farGroundFailed=true;SKSE::log::error("NMN far ground disabled: {}",error);error.clear();}
             LogTufts();
         }
     }
@@ -2594,7 +2658,13 @@ void Render() {
         std::lock_guard lock(grassViewLock);grassView=v;
     }
     BuildMeshFrame();pipeline.SetMeshPlants(meshPlantsOn?&meshWorld:nullptr,meshFrame.rows.empty()?nullptr:&meshFrame);
-    if(!pipeline.DrawGenerated(context,color,depth,world,camera.view,constants,way.tests,error,drawPass)) {failed=true;ClearGrassView();SKSE::log::error("NMN grass disabled: {}",error);return;}
+    bool drawn;
+    {
+        Constants c=constants;ForEye(c,0);
+        drawn=pipeline.DrawGenerated(context,color,depth,world,camera.view,c,way.tests,error,drawPass,eyeCount>1?&eyeDraws[0].viewport:nullptr);
+        if(drawn&&eyeCount>1) {c=constants;ForEye(c,1);drawn=pipeline.DrawAgain(context,color,depth,camera.view,c,way.tests,error,drawPass,&eyeDraws[1].viewport);}
+    }
+    if(!drawn) {failed=true;ClearGrassView();SKSE::log::error("NMN grass disabled: {}",error);return;}
     TakeMeshStatistics(pipeline.MeshStatistics());
     if(auto meshError=pipeline.TakeMeshError();!meshError.empty()) {meshPlantsOn=false;meshFrame.Clear();SKSE::log::error("NMN mesh plants disabled: {}",meshError);}
     if(drawPass==DrawPass::DepthOnly) {colourPass.valid=true;colourPass.frame=graphics->GetFrameCount();colourPass.view=camera.view;colourPass.constants=constants;colourPass.way=way;colourPass.farPool=false;colourPass.viewport=viewport;}
@@ -2614,7 +2684,10 @@ void Render() {
             farPipeline.SetHandover(CurrentFarHandover());
             float objectsA[4]{},objectsB[4]{};farObjects.Constants(farObjectsMode,objectsA,objectsB);
             farPipeline.SetObjects(farObjects.Depth(),farObjects.Near(),objectsA,objectsB);
-            if(!farPipeline.DrawStaged(context,color,depth,camera.view,farConstants,way.tests,error,drawPass)) {farFailed=true;SKSE::log::error("NMN far grass disabled: {}",error);}
+            Constants c=farConstants;ForEye(c,0);
+            bool farDrawn=farPipeline.DrawStaged(context,color,depth,camera.view,c,way.tests,error,drawPass,eyeCount>1?&eyeDraws[0].viewport:nullptr);
+            if(farDrawn&&eyeCount>1) {c=farConstants;ForEye(c,1);farDrawn=farPipeline.DrawAgain(context,color,depth,camera.view,c,way.tests,error,drawPass,&eyeDraws[1].viewport);}
+            if(!farDrawn) {farFailed=true;SKSE::log::error("NMN far grass disabled: {}",error);}
             if(drawPass==DrawPass::DepthOnly) {colourPass.farPool=true;colourPass.farConstants=farConstants;}
             if(const auto& staged=farPipeline.Staging();staged.completed) {
                 SKSE::log::info("NMN far pool on the GPU: {} roots / {} tiles, {:.1f} MiB in {} frames, CPU {:.2f} ms total, {:.2f} ms worst frame",farRoots,farTiles,staged.bytes/1048576.0,staged.frames,staged.totalMs,staged.worstMs);
@@ -2667,11 +2740,16 @@ void RenderColour(bool beforeEffects=false) {
     std::string error;
     if(colourPass.ground&&farGround.Created()&&!farGroundFailed) {
         auto* sceneDepth=reinterpret_cast<ID3D11ShaderResourceView*>(renderer->GetDepthStencilData().depthStencils[RE::RENDER_TARGETS_DEPTHSTENCIL::kMAIN].depthSRV);
-        if(!farGround.Draw(context,color,sceneDepth,colourPass.view,colourPass.groundConstants,farGroundMode,colourPass.way.values,error,&colourPass.viewport)) {farGroundFailed=true;SKSE::log::error("NMN far ground disabled: {}",error);error.clear();}
+        if(!DrawFarGround(context,color,sceneDepth,colourPass.groundConstants,colourPass.way.values,error)) {farGroundFailed=true;SKSE::log::error("NMN far ground disabled: {}",error);error.clear();}
     }
     LogTufts();colourPass.ground=false;
-    if(!pipeline.DrawSelected(context,color,depth,colourPass.view,colourPass.constants,colourPass.way.tests,error,&colourPass.viewport)) {failed=true;ClearGrassView();SKSE::log::error("NMN grass disabled: {}",error);return;}
-    if(colourPass.farPool&&farPipelineReady&&!farFailed&&!farPipeline.DrawSelected(context,color,depth,colourPass.view,colourPass.farConstants,colourPass.way.tests,error,&colourPass.viewport)) {farFailed=true;SKSE::log::error("NMN far grass disabled: {}",error);}
+    for(unsigned eye=0;eye<eyeCount;++eye) {
+        const D3D11_VIEWPORT* port=eyeCount>1?&eyeDraws[eye].viewport:&colourPass.viewport;
+        Constants c=colourPass.constants;ForEye(c,eye);
+        if(!pipeline.DrawSelected(context,color,depth,colourPass.view,c,colourPass.way.tests,error,port)) {failed=true;ClearGrassView();SKSE::log::error("NMN grass disabled: {}",error);return;}
+        c=colourPass.farConstants;ForEye(c,eye);
+        if(colourPass.farPool&&farPipelineReady&&!farFailed&&!farPipeline.DrawSelected(context,color,depth,colourPass.view,c,colourPass.way.tests,error,port)) {farFailed=true;SKSE::log::error("NMN far grass disabled: {}",error);}
+    }
     ++colourDrawn;if(beforeEffects)++colourBeforeEffectsFrames;
 }
 struct ShadowMapsHook {
@@ -2776,10 +2854,10 @@ bool InGame(std::uintptr_t at) {
     const auto* nt=reinterpret_cast<const IMAGE_NT_HEADERS64*>(base+dos->e_lfanew);
     return at>=base&&at<base+nt->OptionalHeader.SizeOfImage;
 }
-struct CallOffsets {std::ptrdiff_t se,ae16,ae17;};
+struct CallOffsets {std::ptrdiff_t se,ae16,ae17,vr;};
 std::uintptr_t FindCall(const char* name,REL::RelocationID caller,CallOffsets offsets,REL::RelocationID callee) {
     const auto runtime=REL::Module::get().version();
-    const auto offset=REL::Module::IsSE()?offsets.se:runtime>=REL::Version{1,7,0,0}?offsets.ae17:offsets.ae16;
+    const auto offset=REL::Module::IsVR()?offsets.vr:REL::Module::IsSE()?offsets.se:runtime>=REL::Version{1,7,0,0}?offsets.ae17:offsets.ae16;
     const auto start=caller.address();const auto target=callee.address();
     const auto goes=CallTarget(start+offset);
     if(goes!=0&&(goes==target||!InGame(goes))) {
@@ -2792,13 +2870,13 @@ std::uintptr_t FindCall(const char* name,REL::RelocationID caller,CallOffsets of
     SKSE::log::critical("NMN {}: runtime {}, no call at +0x{:X} and {} calls to its target; nothing was written",name,runtime.string("."),offset,count);
     return 0;
 }
-std::vector<std::uintptr_t> FindCallsIn(const char* name,REL::RelocationID function,REL::RelocationID callee,std::initializer_list<std::ptrdiff_t> known16) {
+std::vector<std::uintptr_t> FindCallsIn(const char* name,REL::RelocationID function,REL::RelocationID callee,std::initializer_list<std::ptrdiff_t> known16,std::initializer_list<std::ptrdiff_t> knownVR) {
     const auto runtime=REL::Module::get().version();
     const auto start=function.address(),target=callee.address();
     const std::ptrdiff_t length=target>start&&target-start<0x2000?static_cast<std::ptrdiff_t>(target-start):0x1000;
     std::vector<std::uintptr_t> found;
     for(std::ptrdiff_t i=0;i+5<=length;++i)if(CallTarget(start+i)==target)found.push_back(start+i);
-    if(REL::Module::IsAE()&&runtime<REL::Version{1,7,0,0})for(auto offset:known16) {
+    if(REL::Module::IsVR()||(REL::Module::IsAE()&&runtime<REL::Version{1,7,0,0}))for(auto offset:REL::Module::IsVR()?knownVR:known16) {
         const auto goes=offset+5<=length?CallTarget(start+offset):0;
         if(goes!=0&&goes!=target&&!InGame(goes))found.push_back(start+offset);
     }
@@ -2839,29 +2917,31 @@ void Install() {
     const auto compileStart=std::chrono::steady_clock::now();std::string compileError;
     if(!PreparePrograms(compileError)) {SKSE::log::error("NMN shader preparation failed; no hooks installed: {}",compileError);return;}
     SKSE::log::info("NMN shader bytecode prepared during data loading in {:.2f} ms; device resources deferred to render thread",std::chrono::duration<double,std::milli>(std::chrono::steady_clock::now()-compileStart).count());
-    const auto update=FindCall("Main_Update",REL::RelocationID(35551,36544),{0x11F,0x160,0x160},REL::RelocationID(35565,36564));
-    const auto draw=FindCall("Main_RenderWorld",REL::RelocationID(35560,36559),{0x831,0x841,0x85E},REL::RelocationID(100424,107142));
+    const auto update=FindCall("Main_Update",REL::RelocationID(35551,36544),{0x11F,0x160,0x160,0x11F},REL::RelocationID(35565,36564));
+    const auto draw=FindCall("Main_RenderWorld",REL::RelocationID(35560,36559),{0x831,0x841,0x85E,0x791},REL::RelocationID(100424,107142));
     if(!update||!draw) {SKSE::log::error("NMN hook validation failed: no hooks installed, the game is unchanged");return;}
     SKSE::AllocTrampoline(512);
     UpdateHook::original=SKSE::GetTrampoline().write_call<5>(update,UpdateHook::Thunk);
     WorldHook::original=SKSE::GetTrampoline().write_call<5>(draw,WorldHook::Thunk);
     hooksInstalled=true;
-    if(const auto decals=FindCall("FinishAccumulating_Standard decals",REL::RelocationID(99938,106583),{0x319,0x308,0x308},REL::RelocationID(99942,106587))) {
+    if(const auto decals=FindCall("FinishAccumulating_Standard decals",REL::RelocationID(99938,106583),{0x319,0x308,0x308,0x321},REL::RelocationID(99942,106587))) {
         DecalsHook::original=SKSE::GetTrampoline().write_call<5>(decals,DecalsHook::Thunk);decalsHooked=true;
     } else SKSE::log::warn("NMN draw stage: the call to the blended decals was not found; the grass draws after the world pass");
     {
-        const auto sites=FindCallsIn("RenderEffects calls",REL::RelocationID(99939,106584),REL::RelocationID(99940,106585),{0x51,0x543});
+        const auto sites=FindCallsIn("RenderEffects calls",REL::RelocationID(99939,106584),REL::RelocationID(99940,106585),{0x51,0x543},{0x54,0x5A7});
         if(!sites.empty()&&sites.size()<=2) {
             EffectsHook<0>::original=SKSE::GetTrampoline().write_call<5>(sites[0],EffectsHook<0>::Thunk);
             if(sites.size()>1)EffectsHook<1>::original=SKSE::GetTrampoline().write_call<5>(sites[1],EffectsHook<1>::Thunk);
             effectsHooked=true;
         } else SKSE::log::warn("NMN draw stage: {} calls to the game's effects found (1 or 2 expected); the grass colour draws after the world pass",sites.size());
     }
-    if(const auto shadows=FindCall("Main_RenderShadowMaps",REL::RelocationID(35560,36559),{0x2EC,0x2EC,0x30A},REL::RelocationID(100415,107133))) {
+    if(const auto shadows=FindCall("Main_RenderShadowMaps",REL::RelocationID(35560,36559),{0x2EC,0x2EC,0x30A,0x248},REL::RelocationID(100415,107133))) {
         ShadowMapsHook::original=SKSE::GetTrampoline().write_call<5>(shadows,ShadowMapsHook::Thunk);
         SunShadow::NoteHook(true);shadowHooked=true;
     } else SKSE::log::warn("NMN shadows: the call to the game's shadow-map pass was not found; the grass draws in the sun");
-    {
+    // VR Address Library has no entries for the three setup functions of the game's fog pass.
+    if(REL::Module::IsVR())SKSE::log::info("NMN fog pass: not read in Skyrim VR; the grass takes the fog from the sky's own values");
+    else {
         const REL::RelocationID renderSSAO(100520,107245),imageDraw(100951,107733);
         if(const auto at=FindDrawAfterSetup("SAOFog",renderSSAO,REL::RelocationID(101698,108781),imageDraw)) {CompositeDrawHook<true,0>::original=SKSE::GetTrampoline().write_call<5>(at,CompositeDrawHook<true,0>::Thunk);compositeHooked=true;}
         if(const auto at=FindDrawAfterSetup("Fog",renderSSAO,REL::RelocationID(101697,108780),imageDraw)) {CompositeDrawHook<true,1>::original=SKSE::GetTrampoline().write_call<5>(at,CompositeDrawHook<true,1>::Thunk);compositeHooked=true;}
@@ -2905,8 +2985,11 @@ SKSEPluginLoad(const SKSE::LoadInterface* skse) {
     spdlog::set_pattern("[%T.%e] [%=5t] [%L] %v");
     SKSE::Init(skse,false);
     SKSE::log::info("NMN_GrassSystem v{}",SKSE::PluginDeclaration::GetSingleton()->GetVersion().string("-"));
-    if(REL::Module::IsVR()) {SKSE::log::error("NMN Grass System does not draw in Skyrim VR yet (stereo rendering is on its to-do list); nothing was installed");return false;}
-    if(!REL::Module::IsAE()) {
+    if(REL::Module::IsVR()) {
+        const auto runtime=REL::Module::get().version();
+        if(runtime!=REL::Version{1,4,15,0}) {SKSE::log::error("NMN Grass System runs on Skyrim VR 1.4.15; this is {}; nothing was installed",runtime.string("."));return false;}
+        SKSE::log::warn("NMN Grass System: Skyrim VR is supported experimentally, both eyes drawn from one selection; if something goes wrong, please send this log");
+    } else if(!REL::Module::IsAE()) {
         const auto runtime=REL::Module::get().version();
         if(runtime!=REL::Version{1,5,97,0}) {SKSE::log::error("NMN Grass System runs on Skyrim 1.5.97, 1.6 and 1.7; this is {}; nothing was installed",runtime.string("."));return false;}
         SKSE::log::warn("NMN Grass System: Skyrim 1.5.97 is supported experimentally; if something goes wrong, please send this log");
