@@ -601,6 +601,39 @@ void CheckDraw(D3D_DRIVER_TYPE driver) {
         Require(std::abs(frontOn[1]-frontOff[1])<=2&&frontOn[1]>behindOn[1]+20,"the card's own shade: the sun on the camera's side, the leaves it sees lit ("+text(frontOn)+" against "+text(frontOff)+" without)");
         Require(renderer.SetCards(device.Get(),layout,1,files.colour.data()+128,files.normal.data()+128,shapes,error),"the cards upload again: "+error);
     }
+    {
+        // Skyrim VR: both eyes drawn into one target, each into its half, must give what each eye gives drawn alone.
+        CardInstance tree;tree.place[0]=1000;
+        Require(renderer.SetInstances(device.Get(),std::span<const CardInstance>(&tree,1),error),"the two eyes' tree uploads: "+error);
+        const CardHide shown;
+        const D3D11_VIEWPORT half[2]{{0,0,64,128,0,1},{64,0,64,128,0,1}};
+        Constants eye[2]{constants,constants};eye[0].view[12]=60;eye[1].view[12]=-60;
+        auto picture=[&](bool left,bool right) {
+            const float clear[4]{};context->ClearRenderTargetView(rtv.Get(),clear);context->ClearDepthStencilView(dsv.Get(),D3D11_CLEAR_DEPTH,1,0);
+            for(unsigned e=0;e<2;++e)if(e==0?left:right)Require(renderer.Draw(context.Get(),rtv.Get(),nullptr,dsv.Get(),eye[e],light,still,shown,DepthWay{},error,&half[e]),"an eye's cards draw: "+error);
+            context->CopyResource(read.Get(),target.Get());
+            D3D11_MAPPED_SUBRESOURCE m{};HR(context->Map(read.Get(),0,D3D11_MAP_READ,0,&m));
+            std::vector<std::uint8_t> out(128*128*4);
+            for(unsigned y=0;y<128;++y)std::memcpy(out.data()+y*128*4,static_cast<const std::uint8_t*>(m.pData)+y*m.RowPitch,128*4);
+            context->Unmap(read.Get(),0);
+            return out;
+        };
+        const auto both=picture(true,true),leftOnly=picture(true,false),rightOnly=picture(false,true);
+        unsigned drawn[2]{},wrong=0,spilled=0,differ=0;
+        auto lit=[](const std::uint8_t* p) {return p[0]||p[1]||p[2];};
+        for(unsigned y=0;y<128;++y)for(unsigned x=0;x<64;++x) {
+            const std::size_t i=(std::size_t(y)*128+x)*4,j=i+64*4;
+            drawn[0]+=lit(&both[i]);drawn[1]+=lit(&both[j]);
+            wrong+=std::memcmp(&both[i],&leftOnly[i],4)!=0;wrong+=std::memcmp(&both[j],&rightOnly[j],4)!=0;
+            spilled+=lit(&leftOnly[j]);spilled+=lit(&rightOnly[i]);
+            differ+=std::memcmp(&both[i],&both[j],4)!=0;
+        }
+        Require(drawn[0]>50&&drawn[1]>50,"both eyes draw the tree ("+std::to_string(drawn[0])+" / "+std::to_string(drawn[1])+" pixels)");
+        Require(spilled==0,"no eye's cards draw into the other eye's half");
+        Require(differ>20,"the two eyes see the tree from different places");
+        Require(wrong==0,"both eyes' cards in one target match each eye drawn alone ("+std::to_string(wrong)+" pixels differ)");
+        std::cout<<"Tree cards in two eyes: "<<drawn[0]<<" / "<<drawn[1]<<" pixels, each half identical to that eye drawn alone: PASS\n";
+    }
 }
 CardVertex CrownCorner(float x,float y,float z,float u,float v) {
     CardVertex c;c.position[0]=x;c.position[1]=y;c.position[2]=z;c.uv[0]=u;c.uv[1]=v;c.normal[0]=-1;c.normal[1]=c.normal[2]=0;return c;

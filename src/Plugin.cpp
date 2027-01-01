@@ -2939,9 +2939,17 @@ void Install() {
         ShadowMapsHook::original=SKSE::GetTrampoline().write_call<5>(shadows,ShadowMapsHook::Thunk);
         SunShadow::NoteHook(true);shadowHooked=true;
     } else SKSE::log::warn("NMN shadows: the call to the game's shadow-map pass was not found; the grass draws in the sun");
-    // VR Address Library has no entries for the three setup functions of the game's fog pass.
-    if(REL::Module::IsVR())SKSE::log::info("NMN fog pass: not read in Skyrim VR; the grass takes the fog from the sky's own values");
-    else {
+    // VR Address Library has no entries for the three setup functions of the game's fog pass, so its draws are found by their place.
+    // There the fog setups with and without ambient occlusion both end in the draw at +0x7AF.
+    if(REL::Module::IsVR()) {
+        const auto start=REL::RelocationID(100520,107245).address(),draw=REL::RelocationID(100951,107733).address();
+        const auto setup=CallTarget(start+0x7A4);
+        if(CallTarget(start+0x7AF)==draw&&setup!=0&&InGame(setup)) {
+            CompositeDrawHook<true,0>::original=SKSE::GetTrampoline().write_call<5>(start+0x7AF,CompositeDrawHook<true,0>::Thunk);compositeHooked=true;
+            if(CallTarget(start+0x460)==draw)CompositeDrawHook<false,2>::original=SKSE::GetTrampoline().write_call<5>(start+0x460,CompositeDrawHook<false,2>::Thunk);
+            SKSE::log::info("NMN fog pass: Skyrim VR, its fog draw at +0x7AF");
+        } else SKSE::log::warn("NMN fog pass: Skyrim VR, no draw at +0x7AF (another plugin may have patched it); the grass takes the fog from the sky's own values");
+    } else {
         const REL::RelocationID renderSSAO(100520,107245),imageDraw(100951,107733);
         if(const auto at=FindDrawAfterSetup("SAOFog",renderSSAO,REL::RelocationID(101698,108781),imageDraw)) {CompositeDrawHook<true,0>::original=SKSE::GetTrampoline().write_call<5>(at,CompositeDrawHook<true,0>::Thunk);compositeHooked=true;}
         if(const auto at=FindDrawAfterSetup("Fog",renderSSAO,REL::RelocationID(101697,108780),imageDraw)) {CompositeDrawHook<true,1>::original=SKSE::GetTrampoline().write_call<5>(at,CompositeDrawHook<true,1>::Thunk);compositeHooked=true;}
@@ -2953,7 +2961,7 @@ void Install() {
             if(!hook.chained) {SKSE::log::error("NMN blasts: {} could not be patched",hook.what);continue;}
             blastsHooked=true;
             const bool game=hook.chained>=text.address()&&hook.chained<text.address()+text.size();
-            SKSE::log::info("NMN blasts: {} patched, chained to {}",hook.what,game?fmt::format("the game's own at +0x{:X}",hook.chained-base):fmt::format("0x{:X}, outside the game: another plugin patched it first",hook.chained));
+            SKSE::log::info("NMN blasts: {} patched{}, chained to {}",hook.what,REL::Module::IsVR()?" (one slot further in Skyrim VR)":"",game?fmt::format("the game's own at +0x{:X}",hook.chained-base):fmt::format("0x{:X}, outside the game: another plugin patched it first",hook.chained));
         }
     }
     SKSE::log::info("NMN terrain scheduling: permutation-preserving pending bitsets; word-level resolved/ineligible skips; cached conservative circle-row masks; mask building shares generation budget");

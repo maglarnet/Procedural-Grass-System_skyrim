@@ -75,8 +75,11 @@ GameTrees ReadGameTrees() {
     if(auto* setting=RE::GetINISetting("uGridsToLoad:General"))game.gridsToLoad=static_cast<int>(setting->GetUnsignedInteger());
     if(auto* setting=RE::GetINISetting("fTreeLoadDistance:TerrainManager"))game.treeLoadDistance=setting->GetFloat();
     if(auto* manager=RE::BSTreeManager::GetSingleton()) {game.treeManager=true;game.loadedTrees=manager->loadedTrees.size();game.midLodSwitch=manager->midLODSwitchDist;}
-    game.billboardTypes=RE::BGSDistantTreeBlock::GetTreeTypes().size();
-    game.billboardAtlas=RE::BGSDistantTreeBlock::GetAtlasTexture()!=nullptr;
+    // VR Address Library has no entries for the billboard tree LOD's types and atlas; they are only reported.
+    if(!REL::Module::IsVR()) {
+        game.billboardTypes=RE::BGSDistantTreeBlock::GetTreeTypes().size();
+        game.billboardAtlas=RE::BGSDistantTreeBlock::GetAtlasTexture()!=nullptr;
+    }
     return game;
 }
 std::vector<TreeModelUse> LogTreeSurvey(const TreeSurveyResult& result,std::span<const FarPluginFile> loadOrder,Vec3 player,const GameTrees& game,const std::filesystem::path& table,
