@@ -1,5 +1,5 @@
 cmake_minimum_required(VERSION 3.24)
-project(NMN_GrassSystem VERSION 1.0.0 LANGUAGES CXX)
+project(NMN_GrassSystem VERSION 1.0.1 LANGUAGES CXX)
 set(CMAKE_CXX_STANDARD 23)
 set(CMAKE_MSVC_RUNTIME_LIBRARY "MultiThreaded$<$<CONFIG:Debug>:Debug>DLL")
 option(NMN_BUILD_PLUGIN "Build the SKSE DLL (needs extern/CommonLibSSE-NG and the vcpkg toolchain)" ON)
@@ -16,10 +16,11 @@ target_link_libraries(NMN_FarPlacement PUBLIC NMN_GrassCore)
 target_compile_options(NMN_FarPlacement PRIVATE /W4 /permissive- /EHsc)
 
 # Everything drawn or computed on the graphics card.
-add_library(NMN_GrassGPU STATIC src/GrassPipeline.cpp src/MeshPlantDraw.cpp src/GrassSelection.cpp src/GrassTelemetry.cpp src/GrassPrograms.cpp src/HeightCapture.cpp src/FarObjectMap.cpp src/FarGround.cpp src/ContactGpu.cpp src/MarksGpu.cpp src/BloodGpu.cpp src/SurfaceAtlas.cpp src/DdsImage.cpp src/TreeCards.cpp src/TreeCrowns.cpp)
+add_library(NMN_GrassGPU STATIC src/GrassPipeline.cpp src/MeshPlantDraw.cpp src/GrassSelection.cpp src/GrassTelemetry.cpp src/GrassPrograms.cpp src/ShaderCache.cpp src/EarlyGrass.cpp src/HeightCapture.cpp src/FarObjectMap.cpp src/FarGround.cpp src/ContactGpu.cpp src/MarksGpu.cpp src/BloodGpu.cpp src/SurfaceAtlas.cpp src/DdsImage.cpp src/TreeCards.cpp src/TreeCrowns.cpp)
 target_include_directories(NMN_GrassGPU PUBLIC src)
-target_compile_definitions(NMN_GrassGPU PUBLIC NOMINMAX WIN32_LEAN_AND_MEAN)
-target_link_libraries(NMN_GrassGPU PUBLIC d3d11 d3dcompiler dxguid)
+# The version names the shader cache's folder.
+target_compile_definitions(NMN_GrassGPU PUBLIC NOMINMAX WIN32_LEAN_AND_MEAN PRIVATE NMN_GRASS_VERSION="${NMN_GrassSystem_VERSION}")
+target_link_libraries(NMN_GrassGPU PUBLIC d3d11 d3dcompiler dxguid bcrypt version)
 
 if(NMN_BUILD_PLUGIN)
   # VR is compiled in, but the plugin does not draw there yet and refuses to load.

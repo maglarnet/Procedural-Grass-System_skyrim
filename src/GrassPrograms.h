@@ -3,7 +3,9 @@
 #include <d3dcompiler.h>
 #include <wrl/client.h>
 #include <array>
+#include <filesystem>
 #include <string>
+#include "ShaderCache.h"
 namespace NMN::Grass {
 struct Programs {
     Microsoft::WRL::ComPtr<ID3DBlob> vertex,pixel;
@@ -26,7 +28,11 @@ struct Programs {
     Microsoft::WRL::ComPtr<ID3DBlob> cardDrawVertex,cardDrawPixel;
     std::array<Microsoft::WRL::ComPtr<ID3DBlob>,2> cardDrawPixelDepth;
     Microsoft::WRL::ComPtr<ID3DBlob> crownVertex,crownPixel;
+    Microsoft::WRL::ComPtr<ID3DBlob> earlyVertex,earlyPixel;
     std::array<Microsoft::WRL::ComPtr<ID3DBlob>,12> compute;
 };
+bool BuildPrograms(ShaderCache& cache,Programs& programs,std::string& error);
 const Programs* PreparePrograms(std::string& error);
+void UseShaderCache(const std::filesystem::path& folder);
+const ShaderCache& ProgramCache();
 }

@@ -21,6 +21,12 @@ Other projects by NMN
   src/StateGuard.h, SunShadow, LandMask.h, GrassGround.cpp, GrassEnvironment.cpp
   and parts of src/Plugin.cpp and src/GrassShaders.h adapt code of NMN_Particles.
 
+Iwillbewarlock (GPLv3), pull request 2 of this repository
+  https://github.com/maglarnet/Procedural-Grass-System_skyrim/pull/2
+  src/GroundSeasonMarks.h, src/ShaderCache.h and src/ShaderCache.cpp are theirs,
+  with their use in src/Plugin.cpp and src/GrassPrograms.cpp, and the checks
+  CheckSeasonMarks and CheckShaderCache in tools/GrassCheck.cpp.
+
 CommonLibSSE-NG (GPL-3.0-or-later with exceptions; parts MIT)
   https://github.com/alandtse/CommonLibSSE-NG
   A submodule in extern/, under its own licence. Its texts are in

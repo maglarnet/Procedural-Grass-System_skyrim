@@ -5,6 +5,7 @@
 #include <spdlog/async.h>
 #include <spdlog/sinks/basic_file_sink.h>
 #include <Windows.h>
+#include <Psapi.h>
 #include "GrassPipeline.h"
 #include "GrassEnvironment.h"
 #include "GrassGloss.h"
@@ -13,6 +14,8 @@
 #include "GrassWind.h"
 #include "GrassGround.h"
 #include "SceneCapture.h"
+#include "EarlyGrass.h"
+#include "GroundSeasonMarks.h"
 #include "StateGuard.h"
 #include "FarObjects.h"
 #include "FarGround.h"
@@ -169,6 +172,10 @@ bool hooksInstalled=false;bool blastsHooked=false;
 bool shadowsOn=true;float shadowStrength=1;bool shadowHooked=false;
 bool grassShadows=true;std::uint64_t castFrames=0;std::string castOff;bool castErrorLogged=false;
 int drawStage=2;bool inWorld=false;bool decalsHooked=false;
+bool enbLoaded=false;
+bool compositeFogs=false;
+EarlyGrass earlyGrass;ID3D11Device* earlyDevice=nullptr;bool earlyUnfit=false,earlyErrorLogged=false;float earlyNormal[3]{0,0,-1};
+std::uint64_t earlyFrames=0,earlyNormals=0,earlyOwn=0;int earlyOwnLogged=-1;
 int depthPassTiers=1;
 DrawPass drawPass=DrawPass::Full;
 struct ColourPass {bool valid{},farPool{},ground{};std::uint32_t frame{};View view{};Constants constants{},farConstants{},groundConstants{};DepthWay way{};D3D11_VIEWPORT viewport{};};
@@ -179,6 +186,10 @@ float debugScale=1,ambientStrength=1,skyShading=1;
 bool grassUsesGameLight{},useGameFog=true;FogReading fogReading,fogLogged;std::chrono::steady_clock::time_point nextFogLog{};
 bool compositeHooked=false;
 constexpr std::int32_t kCompositeFresh=120;
+int StageNow() {
+    if(drawStage==2&&enbLoaded&&decalsHooked&&compositeHooked&&!earlyUnfit)return 1;
+    return drawStage==3?2:drawStage;
+}
 bool FogDiffers(const FogValues& a,const FogValues& b) {
     if(a.valid!=b.valid)return true;
     if(!a.valid)return false;
@@ -209,6 +220,11 @@ WindHistory lastWind;
 float windMoodLogged=-1;
 bool motionLogged{};
 Constants environment;
+Constants DrawEnvironment() {
+    Constants out=environment;
+    if(inWorld&&drawPass==DrawPass::Full&&compositeFogs)out.fogNear[3]=0;
+    return out;
+}
 Vec3 center;
 std::uint64_t scene{};
 float simulationTime{};
@@ -722,7 +738,7 @@ void ReadSettings(const SettingsFiles& files) {
     contactSettings.cutDepth=scalar("NMN_CutDepth",32,0,96);
     bloodAmount=scalar("NMN_BloodAmount",1,0,10);bloodSeconds=scalar("NMN_BloodSeconds",900,10,86400);
     shadowsOn=boolean("NMN_Shadows",true);shadowStrength=scalar("NMN_ShadowStrength",1,0,1);
-    drawStage=static_cast<int>(scalar("NMN_DrawStage",2,0,2)+0.5f);
+    drawStage=static_cast<int>(scalar("NMN_DrawStage",2,0,3)+0.5f);
     depthPassTiers=number("NMN_DepthPassTiers",1,1,3);
     colourBeforeEffects=scalar("NMN_ColourBeforeEffects",1,0,1)>=0.5f;
     grassShadows=boolean("NMN_GrassShadows",true);
@@ -1065,19 +1081,20 @@ std::vector<std::uint64_t> GroundSeasonPairs() {
         if(!set||!set->pad12C||set->pad12C==set->GetFormID())continue;
         pairs.push_back(static_cast<std::uint64_t>(form->GetFormID())<<32|set->pad12C);
     }
+    std::ranges::sort(pairs);
     return pairs;
 }
 struct GroundSeason {
     std::unordered_map<RE::TESLandTexture*,RE::TESLandTexture*> variants;Season season{};SeasonLandSwaps files;
     unsigned fromLines{},unresolved{},confirmed{},marked{},shared{},unmatched{};std::string firstUnresolved;
-    std::unordered_map<std::uint32_t,std::uint32_t> shown;
+    SeasonMarks marks;
 };
 GroundSeason ResolveGroundSeason(const std::unordered_map<std::string,RE::TESLandTexture*>& byEditorId) {
     GroundSeason out;
     auto* handler=RE::TESDataHandler::GetSingleton();
     if(!grassSeasons||!handler||!GetModuleHandleW(L"po3_SeasonsOfSkyrim.dll"))return out;
     out.season=SeasonsOfSkyrimSeason(seasonSource);
-    const auto pairs=GroundSeasonPairs();
+    const auto pairs=GroundSeasonPairs();out.marks.seen=pairs;
     if(out.season==Season::None&&pairs.empty())return out;
     out.files=ReadSeasonLandSwaps(out.season,*seasonSettings);
     auto resolve=[&](const std::string& text)->RE::TESLandTexture* {
@@ -1099,9 +1116,9 @@ GroundSeason ResolveGroundSeason(const std::unordered_map<std::string,RE::TESLan
         if(const auto it=out.variants.find(form);it!=out.variants.end()&&it->second->textureSet==set) {++out.confirmed;continue;}
         const auto it=withSet.find(set);
         if(it==withSet.end()||it->second.empty()) {++out.unmatched;continue;}
-        out.variants[form]=it->second.front();++out.marked;out.shared+=it->second.size()>1;
+        out.variants[form]=it->second.front();out.marks.used.push_back(pair);++out.marked;out.shared+=it->second.size()>1;
     }
-    for(const auto& [from,to]:out.variants)out.shown[from->GetFormID()]=to->textureSet?to->textureSet->GetFormID():0u;
+    for(const auto& [from,to]:out.variants)out.marks.shown[from->GetFormID()]=to->textureSet?to->textureSet->GetFormID():0u;
     return out;
 }
 std::uint64_t areasHere=~std::uint64_t{};std::chrono::steady_clock::time_point nextAreasCheck{};
@@ -1167,7 +1184,7 @@ void PollAreasHere(std::uint64_t worldspace,float x,float y) {
     for(std::size_t a=0;a<areaTitles.size();++a)if(held>>a&1u)names+=fmt::format("{}{} (area {})",names.empty()?"":", ",areaTitles[a],a+1);
     SKSE::log::info("NMN grass areas: at {:.0f}/{:.0f} the player stands in {}",x,y,names.empty()?std::string{"none of the areas"}:names);
 }
-Season groundSeason{};std::unordered_map<std::uint32_t,std::uint32_t> groundSeasonShown;
+Season groundSeason{};SeasonMarks groundSeasonMarks;
 void BuildGroundTable() {
     const auto started=std::chrono::steady_clock::now();
     auto rules=rulesInUse;
@@ -1313,7 +1330,7 @@ void BuildGroundTable() {
             season.unresolved?fmt::format("; {} lines not found, the first {}",season.unresolved,season.firstUnresolved):std::string{},season.confirmed,season.marked,
             season.shared?fmt::format(" ({} shared by several landscape textures: the first the game loaded taken)",season.shared):std::string{},
             season.unmatched?fmt::format("; {} marked with a texture set no landscape texture has, growing as their own",season.unmatched):std::string{});
-    else if(!groundSeasonShown.empty())SKSE::log::info("NMN seasons: Seasons of Skyrim shows no landscape texture as another now ({}); the grass grows on each as its own",seasonsOn?seasonSource:std::string{"NMN_GrassSeasons=0"});
+    else if(!groundSeasonMarks.shown.empty())SKSE::log::info("NMN seasons: Seasons of Skyrim shows no landscape texture as another now ({}); the grass grows on each as its own",seasonsOn?seasonSource:std::string{"NMN_GrassSeasons=0"});
     if(!seasonUnruled.empty()) {
         std::string list;unsigned listed=0;
         for(const auto& [shown,original]:seasonUnruled)if(++listed<=32)list+=fmt::format("{}{} (for {})",list.empty()?"":", ",shown,original);
@@ -1321,7 +1338,7 @@ void BuildGroundTable() {
             seasonUnruled.size(),kSeasonNames[static_cast<std::size_t>(season.season)],rules.grassListsGrow?"their grass lists decide":"no grass grows on them (NMN_GrassListsGrow=0)",
             list,seasonUnruled.size()>32?", ...":"",PathText(rulesFile));
     }
-    groundSeason=season.season;groundSeasonShown=season.shown;nextGroundSeasonCheck=std::chrono::steady_clock::now()+std::chrono::milliseconds(500);
+    groundSeason=season.season;groundSeasonMarks=season.marks;nextGroundSeasonCheck=std::chrono::steady_clock::now()+std::chrono::milliseconds(500);
     decltype(MixPatches::plants) plantSpecies;
     if(rules.grassUnderPlants)for(std::size_t i=0;i+1<kMaxSpecies&&i<speciesLooks.size();++i)if(speciesLooks[i].loaded&&speciesLooks[i].plant)plantSpecies.set(i+1);
     table->mixes=mixes;table->patches={rules.patchUnits,rules.scatter,plantSpecies};table->meshEdge=rules.meshEdgeUnits;table->meshLeastUp=std::cos(rules.meshMaxSlope*0.017453293f);
@@ -1538,10 +1555,8 @@ void PollGroundSeason() {
     std::string source;const auto season=SeasonsOfSkyrimSeason(source);
     std::string why;
     if(season!=groundSeason)why=fmt::format("its season is now {} ({}), the table's {}",kSeasonNames[static_cast<std::size_t>(season)],source,kSeasonNames[static_cast<std::size_t>(groundSeason)]);
-    else for(const auto pair:GroundSeasonPairs()) {
-        const auto it=groundSeasonShown.find(static_cast<std::uint32_t>(pair>>32));
-        if(it==groundSeasonShown.end()||it->second!=static_cast<std::uint32_t>(pair&0xFFFFFFFFu)) {why=fmt::format("it marked landscape texture {:08X} with texture set {:08X}, which the table does not show",pair>>32,pair&0xFFFFFFFFu);break;}
-    }
+    else if(const auto change=ChangedSeasonMark(groundSeasonMarks,GroundSeasonPairs());change.rebuild)
+        why=fmt::format("{} landscape texture {:08X} with texture set {:08X}, which the table {}",change.gone?"it no longer marks":"it marked",change.mark>>32,change.mark&0xFFFFFFFFu,change.gone?"followed":"does not show");
     if(why.empty())return;
     if(season!=groundSeason) {pollNow=true;PollSettings();if(season==groundSeason)return;}
     SKSE::log::info("NMN seasons: {}; the grass rules' table built again and the grass placed again",why);
@@ -1762,8 +1777,11 @@ void Update() {
         groundAttempts+=stats.attempted;groundRefined+=stats.refined;groundRejected+=stats.rejected;groundUnavailable+=stats.unavailable;
     }
     CompositeConstants compositeRaw{};std::uint32_t compositeFrame{};FogValues compositeFog;const FogValues* composite=nullptr;
+    compositeFogs=false;
     if(auto* graphics=RE::BSGraphics::State::GetSingleton();graphics&&LatestComposite(compositeRaw,compositeFrame)&&
-       static_cast<std::int32_t>(graphics->GetFrameCount()-compositeFrame)<kCompositeFresh&&FogFromComposite(compositeRaw,compositeFog))composite=&compositeFog;
+       static_cast<std::int32_t>(graphics->GetFrameCount()-compositeFrame)<kCompositeFresh) {
+        compositeFogs=true;if(FogFromComposite(compositeRaw,compositeFog))composite=&compositeFog;
+    }
     ReadEnvironment(environment,useSkyLighting,useSkyFog,useGameFog,composite,skyWind,fogReading);
     fogReading.cameraNearFar[0]=compositeRaw.cameraNearFar[0];fogReading.cameraNearFar[1]=compositeRaw.cameraNearFar[1];
     if(const auto now=std::chrono::steady_clock::now();now>=nextFogLog&&(FogDiffers(fogReading.composite,fogLogged.composite)||FogDiffers(fogReading.game,fogLogged.game)||
@@ -1771,7 +1789,8 @@ void Update() {
         nextFogLog=now+std::chrono::seconds(5);fogLogged=fogReading;
         const auto passes=CompositePassCounts();
         const char* by="none (unreadable)";
-        if(!useSkyFog)by="none (NMN_UseSkyFog=0)";
+        if(StageNow()==1&&compositeFogs)by="that pass itself, drawn before it (draw stage 1)";
+        else if(!useSkyFog)by="none (NMN_UseSkyFog=0)";
         else if(fogReading.used==FogSource::Composite)by="the game's fog pass";
         else if(fogReading.used==FogSource::Property)by="its fog property (the fog pass not seen lately)";
         else if(fogReading.used==FogSource::Weather)by=useGameFog?"the weather's (the game's unreadable)":"the weather's (NMN_GameFog=0)";
@@ -1994,7 +2013,8 @@ void Update() {
                 k.missed?fmt::format(" (last: ref {:08X} base {:08X}, form type {}, layer {}, '{}', hit {:.0f} units above the ground, {})",m.form,m.base,m.type,m.layer,m.model,m.hit-m.ground,m.top<=SceneTops::kEmpty*0.5f?std::string{"nothing drawn"}:fmt::format("highest drawn {:.0f} units above",m.top-m.ground)):std::string{},skippable);
         }
         SKSE::log::info("NMN draw stage: {}; {} frames drawn inside the world pass, {} after it, {} colour passes ({} of them before the game's effects); {} inside calls passed over (another target bound)",
-            drawStage>=1?(decalsHooked?(drawStage==1?"1, inside the world pass before the blended decals":fmt::format("2, the depth inside the world pass ({}), the colour {}",
+            StageNow()>=1?(decalsHooked?(StageNow()==1?fmt::format("1, whole inside the world pass before the blended decals{} ({} frames put into the depth the game shades and fogs by, {} of them into its normals, {} into ENB's own targets{})",
+                drawStage==2?", as ENB is loaded":"",earlyFrames,earlyNormals,earlyOwn,earlyUnfit?"; NOT ANY MORE, its depth copy does not fit":""):fmt::format("2, the depth inside the world pass ({}), the colour {}",
                 depthPassTiers==1?"the near tier; the rest drawn whole with the colour":depthPassTiers==2?"the near and middle tiers; the rest drawn whole with the colour":"the near, middle and far tiers",
                 !colourBeforeEffects?"after the world pass (NMN_ColourBeforeEffects=0)":effectsHooked?"before the game's effects (fire, smoke, spells)":"after the world pass (the effects call was not hooked)")):
                 "inside asked, but the decals call was not hooked: after the world pass"):std::string{"0, after the world pass"},
@@ -2268,7 +2288,7 @@ void RenderTrees(RE::BSGraphics::Renderer* renderer,ID3D11Device* device,ID3D11D
     auto* depth=reinterpret_cast<ID3D11DepthStencilView*>(renderer->GetDepthStencilData().depthStencils[RE::RENDER_TARGETS_DEPTHSTENCIL::kMAIN].views[0]);
     D3D11_VIEWPORT viewport{};UINT viewports=1;context->RSGetViewports(&viewports,&viewport);
     if(viewports!=1||!TargetMatches(color,depth,viewport))return;
-    Constants constants=environment;std::memcpy(constants.view,view.view.data(),64);std::memcpy(constants.projection,view.projection.data(),64);
+    Constants constants=DrawEnvironment();std::memcpy(constants.view,view.view.data(),64);std::memcpy(constants.projection,view.projection.data(),64);
     constants.adjust[0]=view.adjust.x;constants.adjust[1]=view.adjust.y;constants.adjust[2]=view.adjust.z;
     constants.camera[0]=view.position.x;constants.camera[1]=view.position.y;constants.camera[2]=view.position.z;
     ID3D11RenderTargetView* motion=nullptr;
@@ -2355,7 +2375,8 @@ void Render() {
         pipelineDevice=device;SKSE::log::info("NMN owned grass pipeline created");
     }
     const auto started=std::chrono::steady_clock::now();
-    Constants constants=environment;std::memcpy(constants.view,camera.view.view.data(),64);std::memcpy(constants.projection,camera.view.projection.data(),64);
+    Constants constants=DrawEnvironment();std::memcpy(constants.view,camera.view.view.data(),64);std::memcpy(constants.projection,camera.view.projection.data(),64);
+    GrassFieldNormal(constants.view,earlyNormal);
     constants.adjust[0]=camera.view.adjust.x;constants.adjust[1]=camera.view.adjust.y;constants.adjust[2]=camera.view.adjust.z;
     constants.time=windClock;constants.debugLod=debugLod?1.0f:0.0f;
     constants.debugScale=debugScale;
@@ -2711,9 +2732,46 @@ struct WorldHook {
     }
     static inline REL::Relocation<decltype(Thunk)> original;
 };
+bool EarlyReady(RE::BSGraphics::Renderer* renderer,ID3D11DeviceContext* context,EarlyTargets& out) {
+    using Target=RE::RENDER_TARGETS;using Depth=RE::RENDER_TARGETS_DEPTHSTENCIL;
+    if(earlyUnfit)return false;
+    auto& rt=renderer->GetRuntimeData();auto& depths=renderer->GetDepthStencilData().depthStencils;
+    out.depth=reinterpret_cast<ID3D11Texture2D*>(depths[Depth::kMAIN].texture);out.depthView=reinterpret_cast<ID3D11ShaderResourceView*>(depths[Depth::kMAIN].depthSRV);
+    out.copy=reinterpret_cast<ID3D11Texture2D*>(depths[Depth::kPOST_ZPREPASS_COPY].texture);out.copyView=reinterpret_cast<ID3D11ShaderResourceView*>(depths[Depth::kPOST_ZPREPASS_COPY].depthSRV);
+    if(!EarlyGrass::Fits(out)) {
+        earlyUnfit=true;SKSE::log::warn("NMN draw stage: the game's depth copy does not fit its depth; grass drawn inside the world pass would show what stands behind it");
+        return false;
+    }
+    auto* device=reinterpret_cast<ID3D11Device*>(rt.forwarder);
+    if(device!=earlyDevice) {
+        earlyDevice=device;std::string error;
+        if(!earlyGrass.Create(device,error)&&!earlyErrorLogged) {earlyErrorLogged=true;SKSE::log::error("NMN draw stage: the grass's normals are not written: {}",error);}
+    }
+    auto target=[&](auto index){return reinterpret_cast<ID3D11RenderTargetView*>(rt.renderTargets[index].RTV);};
+    ID3D11RenderTargetView* bound[3]{};context->OMGetRenderTargets(3,bound,nullptr);
+    if(bound[2]&&(bound[2]==target(Target::kNORMAL_TAAMASK_SSRMASK)||bound[2]==target(Target::kNORMAL_TAAMASK_SSRMASK_SWAP)))out.normals=bound[2];
+    else if(auto* state=RE::BSGraphics::RendererShadowState::GetSingleton()) {
+        const auto index=state->GetRuntimeData().renderTargets[2];
+        if(index==Target::kNORMAL_TAAMASK_SSRMASK||index==Target::kNORMAL_TAAMASK_SSRMASK_SWAP)out.normals=target(index);
+    }
+    for(auto* view:bound)if(view)view->Release();
+    out.snow=target(Target::kSNOW_SPECALPHA);
+    if(enbLoaded) {
+        EarlyGrass::FindOwn(context,target(Target::kMAIN),out.own);
+        const int found=(out.own[0]?1:0)+(out.own[1]?2:0);
+        if(found!=earlyOwnLogged) {
+            earlyOwnLogged=found;
+            auto text=[](ID3D11RenderTargetView* view){if(!view)return std::string{"none"};D3D11_RENDER_TARGET_VIEW_DESC desc{};view->GetDesc(&desc);return fmt::format("format {}",static_cast<int>(desc.Format));};
+            SKSE::log::info("NMN draw stage: ENB's own targets beside the game's: slot 5 {}, slot 6 {}{}",text(out.own[0]),text(out.own[1]),
+                found?"; cleared where the grass stands, so its indirect light does not show what is behind":"");
+        }
+    }
+    return true;
+}
 struct DecalsHook {
     static void Thunk(void* accumulator,std::uint32_t flags) {
-        if(drawStage>=1&&inWorld) {
+        const int stage=StageNow();
+        if(stage>=1&&inWorld) {
             std::scoped_lock guard(frameLock);
             auto* graphics=RE::BSGraphics::State::GetSingleton();
             auto* renderer=RE::BSGraphics::Renderer::GetSingleton();
@@ -2726,9 +2784,12 @@ struct DecalsHook {
                 if(bound)bound->Release();
                 if(boundDepth)boundDepth->Release();
                 if(main) {
-                    drawPass=drawStage==2?DrawPass::DepthOnly:DrawPass::Full;
+                    EarlyTargets early;const bool handOn=stage==1&&active&&!failed&&EarlyReady(renderer,context,early);
+                    if(handOn)earlyGrass.Before(context,early);
+                    drawPass=stage==2?DrawPass::DepthOnly:DrawPass::Full;
                     Render();drawPass=DrawPass::Full;
                     if(lastFrame==graphics->GetFrameCount())++drawnInside;
+                    if(handOn) {++earlyFrames;const auto written=earlyGrass.After(context,early,earlyNormal);earlyNormals+=written.normals;earlyOwn+=written.own>0;}
                 } else ++insideSkipped;
             }
         }
@@ -2739,7 +2800,7 @@ struct DecalsHook {
 template<int Site>
 struct EffectsHook {
     static void Thunk(void* accumulator,std::uint32_t flags) {
-        if(colourBeforeEffects&&drawStage==2&&inWorld) {
+        if(colourBeforeEffects&&StageNow()==2&&inWorld) {
             std::scoped_lock guard(frameLock);
             auto* renderer=RE::BSGraphics::Renderer::GetSingleton();
             if(renderer&&colourPass.valid) {
@@ -2820,7 +2881,14 @@ std::uintptr_t FindDrawAfterSetup(const char* name,REL::RelocationID function,RE
     SKSE::log::warn("NMN fog pass {}: runtime {}, its setup called at +0x{:X} but no draw follows it (another plugin may have patched it); not patched",name,runtime.string("."),at-start);
     return 0;
 }
+bool FindEnb() {
+    HMODULE modules[1024]{};DWORD needed=0;
+    if(!K32EnumProcessModules(GetCurrentProcess(),modules,sizeof(modules),&needed))return false;
+    const auto count=std::min<std::size_t>(needed/sizeof(HMODULE),std::size(modules));
+    return std::any_of(modules,modules+count,[](HMODULE m){return m&&GetProcAddress(m,"ENBGetSDKVersion");});
+}
 void Install() {
+    enbLoaded=FindEnb();SKSE::log::info("NMN renderer: {}",enbLoaded?"ENB is loaded":GetModuleHandleW(L"CommunityShaders.dll")?"Community Shaders is loaded, no ENB":"no ENB");
     const auto files=ReadSettingsFiles();const auto& text=files.main;ReadSettings(files);iniReload.Loaded(files.Combined());world=World{limits};
     CaptureLoadOrder();
     BuildGroundTable();
@@ -2837,8 +2905,14 @@ void Install() {
     LogSettings("loaded");
     SKSE::log::info("NMN INI virtual path: {}; startup bytes {}",std::filesystem::absolute(iniPath).string(),text.size());
     const auto compileStart=std::chrono::steady_clock::now();std::string compileError;
+    UseShaderCache(DefaultShaderCacheFolder());
     if(!PreparePrograms(compileError)) {SKSE::log::error("NMN shader preparation failed; no hooks installed: {}",compileError);return;}
     SKSE::log::info("NMN shader bytecode prepared during data loading in {:.2f} ms; device resources deferred to render thread",std::chrono::duration<double,std::milli>(std::chrono::steady_clock::now()-compileStart).count());
+    {
+        const auto& cache=ProgramCache();const auto& s=cache.Stats();
+        SKSE::log::info("NMN shader cache: {}; {} read, {} compiled, {} broken files replaced, {} could not be written",
+            cache.Folder().empty()?std::string{"off (no folder)"}:"%LOCALAPPDATA%\\NMN_GrassSystem\\ShaderCache\\"+PathText(cache.Folder().filename()),s.loaded,s.compiled,s.refused,s.unwritten);
+    }
     const auto update=FindCall("Main_Update",REL::RelocationID(35551,36544),{0x11F,0x160,0x160},REL::RelocationID(35565,36564));
     const auto draw=FindCall("Main_RenderWorld",REL::RelocationID(35560,36559),{0x831,0x841,0x85E},REL::RelocationID(100424,107142));
     if(!update||!draw) {SKSE::log::error("NMN hook validation failed: no hooks installed, the game is unchanged");return;}

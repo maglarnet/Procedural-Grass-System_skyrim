@@ -10,6 +10,8 @@
 #include "AreaStyles.h"
 #include "CityWorld.h"
 #include "GrassPrograms.h"
+#include "EarlyGrass.h"
+#include "GroundSeasonMarks.h"
 #include "EnbSafeShader.h"
 #include "GrassSpecies.h"
 #include "PlantFile.h"
@@ -730,6 +732,194 @@ void CheckSpecies() {
     }
     std::cout<<"Species: shares hold, drifts, stable per spot, grass under plants: PASS\n";
 }
+std::string Contents(ID3DBlob* blob) {return blob?std::string(static_cast<const char*>(blob->GetBufferPointer()),blob->GetBufferSize()):std::string{};}
+void CheckSeasonMarks() {
+    auto mark=[](std::uint32_t form,std::uint32_t set){return (static_cast<std::uint64_t>(form)<<32)|set;};
+    SeasonMarks table;
+    table.shown={{0x100,0x900},{0x101,0x901}};
+    table.seen={mark(0x100,0x900),mark(0x300,0xA00),mark(0x301,0xA01)};
+    table.used={mark(0x100,0x900)};
+    auto now=table.seen;
+    unsigned rebuilds=0;for(int poll=0;poll<1000;++poll)rebuilds+=ChangedSeasonMark(table,now).rebuild;
+    Require(rebuilds==0,"marks the table could not place ask for no rebuild while nothing changes ("+std::to_string(rebuilds)+" in 1000 polls)");
+    now.push_back(mark(0x101,0x901));std::ranges::sort(now);
+    Require(!ChangedSeasonMark(table,now).rebuild,"a texture marked as the swap files already said asks for none");
+    now.push_back(mark(0x302,0xA02));std::ranges::sort(now);
+    const auto fresh=ChangedSeasonMark(table,now);Require(fresh.rebuild&&!fresh.gone&&fresh.mark==mark(0x302,0xA02),"a mark never seen asks for one");
+    table.seen=now;Require(!ChangedSeasonMark(table,now).rebuild,"and once the table was built with it, for no more");
+    auto other=now;for(auto& m:other)if(m==mark(0x100,0x900))m=mark(0x100,0x9FF);
+    Require(ChangedSeasonMark(table,other).rebuild,"another season's set on the same texture asks for one");
+    std::erase(now,mark(0x100,0x900));const auto gone=ChangedSeasonMark(table,now);
+    Require(gone.rebuild&&gone.gone,"a mark the table followed that is taken back asks for one");
+    Require(!ChangedSeasonMark({},{}).rebuild,"no marks, no rebuild");
+    std::cout<<"Seasons of Skyrim: unplaced marks ask for 0 rebuilds in 1000 polls, a changed season for one: PASS\n";
+}
+void CheckShaderCache() {
+    const std::filesystem::path root=std::filesystem::path(NMN_TEST_OUTPUT).parent_path()/"ShaderCacheCheck";
+    std::filesystem::remove_all(root);
+    const std::string source="float4 A(float4 p:SV_Position):SV_Target{return float4(X,0,0,1);} float4 B(float4 p:SV_Position):SV_Target{return float4(0,X,0,1);}";
+    const D3D_SHADER_MACRO one[]{{"X","1"},{nullptr,nullptr}},two[]{{"X","2"},{nullptr,nullptr}};
+    const ShaderJob job{.source=source,.file="Check.hlsl",.entry="A",.target="ps_5_0",.flags=D3DCOMPILE_ENABLE_STRICTNESS,.macros=one};
+    const auto compiler=ShaderCompilerVersion();const auto key=ShaderKey(job,compiler);
+    Require(key.size()==64&&key==ShaderKey(job,compiler)&&compiler.find(':')!=std::string::npos,"a shader's key is the same each time, and the compiler's own version is known ("+compiler+")");
+    {
+        auto entry=job;entry.entry="B";auto target=job;target.target="ps_4_0";auto flags=job;flags.flags|=D3DCOMPILE_OPTIMIZATION_LEVEL3;auto macro=job;macro.macros=two;auto none=job;none.macros=nullptr;
+        const std::string edited=source+" ";auto text=job;text.source=edited;
+        std::vector<std::string> keys{key,ShaderKey(entry,compiler),ShaderKey(target,compiler),ShaderKey(flags,compiler),ShaderKey(macro,compiler),ShaderKey(none,compiler),ShaderKey(text,compiler),ShaderKey(job,compiler+"1")};
+        std::ranges::sort(keys);Require(std::ranges::adjacent_find(keys)==keys.end(),"source, entry, target, flags, macros and compiler each make another key");
+    }
+    std::string error;ComPtr<ID3DBlob> cold,warm,after;
+    ShaderCache first(root/"1.0.0-a");Require(first.Compile(job,&cold,error),error);
+    Require(first.Stats().compiled==1&&first.Stats().loaded==0&&first.Stats().unwritten==0&&std::filesystem::is_regular_file(first.FileOf(job)),"the first time it is compiled and written");
+    ShaderCache again(root/"1.0.0-a");Require(again.Compile(job,&warm,error),error);
+    Require(again.Stats().loaded==1&&again.Stats().compiled==0&&Contents(cold.Get())==Contents(warm.Get()),"the next time it is read back, the same bytes");
+    ShaderCache other(root/"1.0.0-b");Require(other.Compile(job,after.ReleaseAndGetAddressOf(),error)&&other.Stats().compiled==1&&other.Stats().loaded==0,"another version's folder is another cache");
+    const auto file=first.FileOf(job);const auto size=std::filesystem::file_size(file);
+    std::string good;{std::ifstream in(file,std::ios::binary);good.assign(std::istreambuf_iterator<char>(in),{});}
+    Require(good.size()==size&&size>80,"the file is a header and the shader");
+    auto broken=[&](const std::string& bytes,const char* what) {
+        {std::ofstream out(file,std::ios::binary|std::ios::trunc);out.write(bytes.data(),static_cast<std::streamsize>(bytes.size()));}
+        ShaderCache cache(root/"1.0.0-a");ComPtr<ID3DBlob> code;Require(cache.Compile(job,&code,error),error);
+        Require(cache.Stats().refused==1&&cache.Stats().compiled==1&&cache.Stats().loaded==0&&Contents(code.Get())==Contents(cold.Get()),std::string(what)+" is compiled again, never used");
+        ShaderCache healed(root/"1.0.0-a");Require(healed.Compile(job,code.ReleaseAndGetAddressOf(),error)&&healed.Stats().loaded==1,std::string(what)+" is written over");
+    };
+    auto flipped=good;flipped[flipped.size()-5]^=1;broken(flipped,"a file with one bit turned");
+    broken(good.substr(0,good.size()/2),"a file cut short");broken({},"an empty file");broken(good+"x","a file with something after it");
+    auto keyed=good;keyed[8]^=1;broken(keyed,"another shader's file");
+    std::filesystem::create_directories(root);{std::ofstream blocked(root/"blocked");blocked<<'x';}
+    ShaderCache off(root/"blocked");Require(off.Folder().empty()&&off.Compile(job,after.ReleaseAndGetAddressOf(),error)&&off.Stats().compiled==1,"with no folder to write to, shaders are only compiled");
+    auto wrong=job;wrong.entry="Missing";error.clear();Require(!first.Compile(wrong,after.ReleaseAndGetAddressOf(),error)&&!error.empty(),"a shader that does not compile says why and is not kept");
+    Require(DefaultShaderCacheFolder().has_filename()&&DefaultShaderCacheFolder().parent_path().filename()=="ShaderCache","the plugin's folder is its version's own");
+    const auto folder=root/"programs";
+    auto time=[](auto&& run) {const auto start=std::chrono::steady_clock::now();run();return std::chrono::duration<double,std::milli>(std::chrono::steady_clock::now()-start).count();};
+    UseShaderCache(folder);const Programs* compiled=nullptr;Programs rebuilt;ShaderCache writing(folder),reading(folder);
+    double compileMs=time([&]{compiled=PreparePrograms(error);});Require(compiled!=nullptr,error);auto wrote=ProgramCache().Stats();UseShaderCache({});
+    if(!wrote.compiled) {compileMs=time([&]{Require(BuildPrograms(writing,rebuilt,error),error);});wrote=writing.Stats();}
+    Programs read;const double readMs=time([&]{Require(BuildPrograms(reading,read,error),error);});
+    Require(wrote.loaded==0&&reading.Stats().compiled==0&&reading.Stats().loaded==wrote.compiled&&wrote.compiled>30,"every shader is compiled once and then read ("+std::to_string(wrote.compiled)+", "+std::to_string(reading.Stats().loaded)+")");
+    Require(Contents(read.vertex.Get())==Contents(compiled->vertex.Get())&&Contents(read.pixelSurface.Get())==Contents(compiled->pixelSurface.Get())&&Contents(read.compute[5].Get())==Contents(compiled->compute[5].Get())&&
+        Contents(read.plantPixelTextured.Get())==Contents(compiled->plantPixelTextured.Get())&&Contents(read.cardDrawPixelDepth[1].Get())==Contents(compiled->cardDrawPixelDepth[1].Get())&&Contents(read.crownPixel.Get())==Contents(compiled->crownPixel.Get()),
+        "what is read is what this process compiled");
+    std::filesystem::remove_all(root);
+    std::cout<<"Shader cache: "<<wrote.compiled<<" shaders compiled in "<<compileMs<<" ms, read back in "<<readMs<<" ms, byte for byte; broken, cut, foreign files and another version never used: PASS\n";
+}
+void CheckEarlyGrass() {
+    ComPtr<ID3D11Device> device;ComPtr<ID3D11DeviceContext> context;
+    HR(D3D11CreateDevice(nullptr,testDriver,nullptr,0,nullptr,0,D3D11_SDK_VERSION,&device,nullptr,&context));
+    constexpr unsigned width=384,height=256;
+    auto texture=[&](unsigned w,unsigned h,DXGI_FORMAT format,UINT bind,ComPtr<ID3D11Texture2D>& out,bool staging=false) {
+        D3D11_TEXTURE2D_DESC d{};d.Width=w;d.Height=h;d.MipLevels=1;d.ArraySize=1;d.Format=format;d.SampleDesc.Count=1;d.BindFlags=bind;
+        if(staging) {d.Usage=D3D11_USAGE_STAGING;d.CPUAccessFlags=D3D11_CPU_ACCESS_READ;}
+        HR(device->CreateTexture2D(&d,nullptr,out.ReleaseAndGetAddressOf()));
+    };
+    struct Scene {ComPtr<ID3D11Texture2D> color,depth,copy,normals,snow,bare,material;ComPtr<ID3D11RenderTargetView> colorView,normalView,snowView,bareView,materialView;ComPtr<ID3D11DepthStencilView> depthWrite;ComPtr<ID3D11ShaderResourceView> depthRead,copyRead;};
+    auto scene=[&](unsigned w,unsigned h) {
+        Scene s;constexpr UINT both=D3D11_BIND_DEPTH_STENCIL|D3D11_BIND_SHADER_RESOURCE,target=D3D11_BIND_RENDER_TARGET;
+        texture(w,h,DXGI_FORMAT_R8G8B8A8_UNORM,target,s.color);texture(w,h,DXGI_FORMAT_R10G10B10A2_UNORM,target,s.normals);texture(w,h,DXGI_FORMAT_R16G16B16A16_FLOAT,target,s.snow);
+        texture(w,h,DXGI_FORMAT_R24G8_TYPELESS,both,s.depth);texture(w,h,DXGI_FORMAT_R24G8_TYPELESS,both,s.copy);
+        HR(device->CreateRenderTargetView(s.color.Get(),nullptr,&s.colorView));HR(device->CreateRenderTargetView(s.normals.Get(),nullptr,&s.normalView));HR(device->CreateRenderTargetView(s.snow.Get(),nullptr,&s.snowView));
+        texture(w,h,DXGI_FORMAT_R8G8B8A8_UNORM,target,s.bare);texture(w,h,DXGI_FORMAT_R8_SNORM,target,s.material);
+        HR(device->CreateRenderTargetView(s.bare.Get(),nullptr,&s.bareView));HR(device->CreateRenderTargetView(s.material.Get(),nullptr,&s.materialView));
+        D3D11_DEPTH_STENCIL_VIEW_DESC dv{};dv.Format=DXGI_FORMAT_D24_UNORM_S8_UINT;dv.ViewDimension=D3D11_DSV_DIMENSION_TEXTURE2D;HR(device->CreateDepthStencilView(s.depth.Get(),&dv,&s.depthWrite));
+        D3D11_SHADER_RESOURCE_VIEW_DESC rv{};rv.Format=DXGI_FORMAT_R24_UNORM_X8_TYPELESS;rv.ViewDimension=D3D11_SRV_DIMENSION_TEXTURE2D;rv.Texture2D.MipLevels=1;
+        HR(device->CreateShaderResourceView(s.depth.Get(),&rv,&s.depthRead));HR(device->CreateShaderResourceView(s.copy.Get(),&rv,&s.copyRead));
+        return s;
+    };
+    auto targetsOf=[](const Scene& s){return EarlyTargets{s.depth.Get(),s.copy.Get(),s.depthRead.Get(),s.copyRead.Get(),s.normalView.Get(),s.snowView.Get(),{s.bareView.Get(),s.materialView.Get()}};};
+    const auto s=scene(width,height);auto targets=targetsOf(s);
+    std::string error;EarlyGrass pass;Require(pass.Create(device.Get(),error),error);Require(EarlyGrass::Fits(targets),"the copy takes the depth");
+    {auto other=scene(64,64);auto wrong=targets;wrong.copy=other.copy.Get();Require(!EarlyGrass::Fits(wrong),"a copy of another size is refused");auto same=targets;same.copy=same.depth;Require(!EarlyGrass::Fits(same),"and the depth itself");}
+    const float wall[4]{0.2f,0.8f,0.4f,1},shine[4]{3,2,1,1},black[4]{},skin[4]{0.8f,0.6f,0.5f,0.25f};
+    context->ClearRenderTargetView(s.bareView.Get(),skin);context->ClearRenderTargetView(s.materialView.Get(),skin);
+    context->ClearRenderTargetView(s.colorView.Get(),black);context->ClearRenderTargetView(s.normalView.Get(),wall);context->ClearRenderTargetView(s.snowView.Get(),shine);
+    context->ClearDepthStencilView(s.depthWrite.Get(),D3D11_CLEAR_DEPTH|D3D11_CLEAR_STENCIL,0.99999f,1);
+    const D3D11_VIEWPORT viewport{0,0,static_cast<float>(width),static_cast<float>(height),0,1};context->RSSetViewports(1,&viewport);
+    Pipeline pipeline;Require(pipeline.Create(device.Get(),8192,error),error);
+    Frame frame;for(unsigned i=0;i<1000;++i)frame.lod[i%4].push_back({{static_cast<float>(i%40)*8-160,static_cast<float>(i/40)*10,0},static_cast<float>(i)*2.4f,55+static_cast<float>(i%23),1.6f,12,static_cast<float>(i)});
+    Constants constants{};const auto view=TestView();std::memcpy(constants.view,view.view.data(),64);std::memcpy(constants.projection,view.projection.data(),64);
+    pass.Before(context.Get(),targets);
+    auto words=[&](ID3D11Texture2D* from,DXGI_FORMAT format,unsigned each) {
+        ComPtr<ID3D11Texture2D> read;texture(width,height,format,0,read,true);context->CopyResource(read.Get(),from);
+        D3D11_MAPPED_SUBRESOURCE map{};HR(context->Map(read.Get(),0,D3D11_MAP_READ,0,&map));std::vector<std::uint32_t> out(std::size_t(width)*height*each);
+        for(unsigned y=0;y<height;++y)std::memcpy(out.data()+std::size_t(y)*width*each,static_cast<const char*>(map.pData)+std::size_t(y)*map.RowPitch,std::size_t(width)*each*4);
+        context->Unmap(read.Get(),0);return out;
+    };
+    const auto world=words(s.copy.Get(),DXGI_FORMAT_R24G8_TYPELESS,1),wallNormals=words(s.normals.Get(),DXGI_FORMAT_R10G10B10A2_UNORM,1),shining=words(s.snow.Get(),DXGI_FORMAT_R16G16B16A16_FLOAT,2),bare=words(s.bare.Get(),DXGI_FORMAT_R8G8B8A8_UNORM,1);
+    auto bytes=[&](ID3D11Texture2D* from) {
+        ComPtr<ID3D11Texture2D> read;texture(width,height,DXGI_FORMAT_R8_SNORM,0,read,true);context->CopyResource(read.Get(),from);
+        D3D11_MAPPED_SUBRESOURCE map{};HR(context->Map(read.Get(),0,D3D11_MAP_READ,0,&map));std::vector<std::int8_t> out(std::size_t(width)*height);
+        for(unsigned y=0;y<height;++y)std::memcpy(out.data()+std::size_t(y)*width,static_cast<const char*>(map.pData)+std::size_t(y)*map.RowPitch,width);
+        context->Unmap(read.Get(),0);return out;
+    };
+    const auto material=bytes(s.material.Get());
+    Require(pipeline.Draw(context.Get(),s.colorView.Get(),s.depthWrite.Get(),frame,constants,false,error),error);
+    ID3D11RenderTargetView* bound[3]{s.colorView.Get(),nullptr,s.normalView.Get()};context->OMSetRenderTargets(3,bound,s.depthWrite.Get());
+    context->IASetPrimitiveTopology(D3D11_PRIMITIVE_TOPOLOGY_POINTLIST);
+    auto same=[&](ID3D11RenderTargetView* const (&views)[8]) {
+        ID3D11RenderTargetView* now[8]{};ID3D11DepthStencilView* depth=nullptr;context->OMGetRenderTargets(8,now,&depth);bool equal=depth==s.depthWrite.Get();
+        for(unsigned i=0;i<8;++i) {equal=equal&&now[i]==views[i];if(now[i])now[i]->Release();}
+        if(depth)depth->Release();
+        return equal;
+    };
+    {
+        ID3D11RenderTargetView* own[2]{s.bareView.Get(),s.bareView.Get()};EarlyGrass::FindOwn(context.Get(),s.colorView.Get(),own);
+        Require(!own[0]&&!own[1]&&same({bound[0],nullptr,bound[2]}),"no targets of ENB's are found without it, and the game's stay bound");
+        ID3D11RenderTargetView* enb[8]{bound[0],nullptr,bound[2],nullptr,nullptr,s.bareView.Get(),s.materialView.Get()};context->OMSetRenderTargets(8,enb,s.depthWrite.Get());
+        EarlyGrass::FindOwn(context.Get(),s.colorView.Get(),own);Require(own[0]==enb[5]&&own[1]==enb[6]&&same(enb),"ENB's are found in slots 5 and 6");
+        context->OMSetRenderTargets(3,bound,s.depthWrite.Get());
+    }
+    float normal[3];GrassFieldNormal(constants.view,normal);
+    {const auto written=pass.After(context.Get(),targets,normal);Require(written.normals&&written.own==2,"the normals and ENB's own two are written");}
+    {
+        ID3D11RenderTargetView* after[3]{};ID3D11DepthStencilView* depth=nullptr;context->OMGetRenderTargets(3,after,&depth);D3D11_PRIMITIVE_TOPOLOGY topology;context->IAGetPrimitiveTopology(&topology);
+        ID3D11ShaderResourceView* slots[2]{};context->PSGetShaderResources(0,2,slots);
+        Require(after[0]==bound[0]&&!after[1]&&after[2]==bound[2]&&depth==s.depthWrite.Get()&&topology==D3D11_PRIMITIVE_TOPOLOGY_POINTLIST&&!slots[0]&&!slots[1],"the game's targets and state are put back");
+        for(auto* v:after)if(v)v->Release();
+        if(depth)depth->Release();
+    }
+    const auto withGrass=words(s.depth.Get(),DXGI_FORMAT_R24G8_TYPELESS,1),copied=words(s.copy.Get(),DXGI_FORMAT_R24G8_TYPELESS,1),normals=words(s.normals.Get(),DXGI_FORMAT_R10G10B10A2_UNORM,1),snow=words(s.snow.Get(),DXGI_FORMAT_R16G16B16A16_FLOAT,2),bareAfter=words(s.bare.Get(),DXGI_FORMAT_R8G8B8A8_UNORM,1);const auto materialAfter=bytes(s.material.Get());
+    Require(copied==withGrass,"the copy the game shades by ends as the depth with the grass in it");
+    float encoded[2];EncodeGameNormal(normal,encoded);unsigned grass=0;
+    for(std::size_t i=0;i<world.size();++i) {
+        if((withGrass[i]&0xFFFFFFu)==(world[i]&0xFFFFFFu)) {
+            Require(normals[i]==wallNormals[i]&&snow[i*2]==shining[i*2]&&snow[i*2+1]==shining[i*2+1],"what the grass did not cover keeps its normal and shine, to the bit");
+            Require(bareAfter[i]==bare[i]&&materialAfter[i]==material[i]&&bare[i]!=0xFF000000u&&material[i]!=0,"and ENB's colour and material");continue;
+        }
+        ++grass;const auto n=normals[i];
+        Require(std::abs(static_cast<float>(n&1023)/1023-encoded[0])<0.002f&&std::abs(static_cast<float>(n>>10&1023)/1023-encoded[1])<0.002f&&(n>>20)==0,"the grass has its own normal, outside the mirror and anti-aliasing masks");
+        Require(snow[i*2]==0&&snow[i*2+1]==0,"and no snow shines through it");
+        Require(bareAfter[i]==0xFF000000u&&materialAfter[i]==0,"and ENB's own two hold what it clears them to, so nothing behind is lit through the blade");
+    }
+    Require(grass>2000&&grass<world.size()-2000,"the grass covers a part of the picture ("+std::to_string(grass)+" pixels)");
+    for(const float pitch:{-1.55f,-0.8f,0.0f,0.8f,1.55f}) {
+        const float v[16]{1,0,0,0, 0,-std::sin(pitch),std::cos(pitch),0, 0,std::cos(pitch),std::sin(pitch),0, 0,0,0,1};
+        float n[3],e[2];GrassFieldNormal(v,n);EncodeGameNormal(n,e);
+        const float x=(e[0]-0.5f)*4,y=(e[1]-0.5f)*4,f=x*x+y*y,g=std::sqrt(std::max(0.0f,1-f/4)),back[3]{x*g,y*g,-(1-f/2)};
+        Require(n[2]<-0.3f&&std::abs(back[0]-n[0])+std::abs(back[1]-n[1])+std::abs(back[2]-n[2])<1e-3f,"the field's normal faces the camera and survives the game's encoding at pitch "+std::to_string(pitch));
+    }
+    auto none=targets;none.normals=nullptr;{const auto written=pass.After(context.Get(),none,normal);Require(!written.normals&&written.own==2,"without a normals target ENB's own two are written all the same");}
+    none.own[0]=nullptr;Require(pass.After(context.Get(),none,normal).own==1,"and one of them alone");
+    none.own[1]=nullptr;{const auto written=pass.After(context.Get(),none,normal);Require(!written.normals&&!written.own,"without any only the copy is made");}
+    std::cout<<"Early grass: "<<grass<<" of "<<world.size()<<" pixels are grass; copy, normals, shine and ENB's own two right there, everything else unchanged: PASS\n";
+    if(testDriver!=D3D_DRIVER_TYPE_HARDWARE)return;
+    const auto big=scene(2560,1440);context->ClearDepthStencilView(big.depthWrite.Get(),D3D11_CLEAR_DEPTH|D3D11_CLEAR_STENCIL,0.9f,0);
+    D3D11_QUERY_DESC q{D3D11_QUERY_TIMESTAMP_DISJOINT,0};ComPtr<ID3D11Query> disjoint,start,stop;HR(device->CreateQuery(&q,&disjoint));q.Query=D3D11_QUERY_TIMESTAMP;HR(device->CreateQuery(&q,&start));HR(device->CreateQuery(&q,&stop));
+    double with=0;constexpr int runs=400;
+    for(const bool enb:{false,true,false,true}) {
+    auto bigTargets=targetsOf(big);if(!enb)bigTargets.own[0]=bigTargets.own[1]=nullptr;double ms=0;
+    for(int warm=0;warm<4;++warm) {
+        context->Begin(disjoint.Get());context->End(start.Get());
+        for(int i=0;i<runs;++i) {pass.Before(context.Get(),bigTargets);pass.After(context.Get(),bigTargets,normal);}
+        context->End(stop.Get());context->End(disjoint.Get());D3D11_QUERY_DATA_TIMESTAMP_DISJOINT d{};std::uint64_t a=0,b=0;
+        while(context->GetData(disjoint.Get(),&d,sizeof(d),0)==S_FALSE)std::this_thread::yield();
+        while(context->GetData(start.Get(),&a,sizeof(a),0)==S_FALSE)std::this_thread::yield();
+        while(context->GetData(stop.Get(),&b,sizeof(b),0)==S_FALSE)std::this_thread::yield();
+        if(!d.Disjoint&&d.Frequency)ms=1000.0*static_cast<double>(b-a)/static_cast<double>(d.Frequency)/runs;
+    }
+    std::cout<<"Early grass at 2560 x 1440 on the card"<<(enb?", ENB's own two too":"")<<": "<<ms<<" ms a frame\n";with=ms;
+    }
+    Require(with<1.0,"the hand-over stays under a millisecond");
+}
 void CheckEnbSafe() {
     std::string error;const auto* programs=PreparePrograms(error);Require(programs!=nullptr,"shaders compile: "+error);
     const std::pair<const char*,ID3DBlob*> shaders[]{{"grass VS",programs->vertex.Get()},{"grass PS",programs->pixel.Get()},
@@ -743,7 +933,8 @@ void CheckEnbSafe() {
         {"tree card samples VS",programs->cardDownVertex.Get()},{"tree card samples PS",programs->cardDownPixel.Get()},
         {"tree card draw VS",programs->cardDrawVertex.Get()},{"tree card draw PS",programs->cardDrawPixel.Get()},
         {"tree card draw PS, pixel depth",programs->cardDrawPixelDepth[0].Get()},{"tree card draw PS, pixel depth reversed",programs->cardDrawPixelDepth[1].Get()},
-        {"tree crown VS",programs->crownVertex.Get()},{"tree crown PS",programs->crownPixel.Get()}};
+        {"tree crown VS",programs->crownVertex.Get()},{"tree crown PS",programs->crownPixel.Get()},
+        {"early grass VS",programs->earlyVertex.Get()},{"early grass PS",programs->earlyPixel.Get()}};
     for(const auto& [name,code]:shaders) {
         const auto unsafe=EnbUnsafeOpcodes(code);
         Require(unsafe.empty(),std::string(name)+" uses opcodes ENB's rewriter is not known to pass: "+unsafe);
@@ -1532,9 +1723,10 @@ int main(int argc,char** argv) {
     try {
         std::vector<std::string> wanted;for(int i=1;i<argc;++i)if(const std::string a=argv[i];a=="--hardware")testDriver=D3D_DRIVER_TYPE_HARDWARE;else wanted.push_back(a);
         if(wanted.size()==2&&wanted[0]=="areas") {CheckSplitPresets(wanted[1]);return 0;}
-        const std::pair<const char*,void(*)()> parts[]{{"core",[]{CheckCore();CheckGround();CheckFarCache();CheckFarSource();}},{"selection",[]{CheckSelection(testDriver);}},
-            {"draw",[]{CheckCapture(testDriver);CheckGPU();}},{"plants",[]{CheckPlantDraw();CheckMeshPlantDraw();CheckSurfaceDraw();}},{"trees",[]{CheckTreeCards(testDriver);}}};
+        const std::pair<const char*,void(*)()> parts[]{{"core",[]{CheckSeasonMarks();CheckShaderCache();CheckCore();CheckGround();CheckFarCache();CheckFarSource();}},{"selection",[]{CheckSelection(testDriver);}},
+            {"draw",[]{CheckCapture(testDriver);CheckGPU();CheckEarlyGrass();}},{"plants",[]{CheckPlantDraw();CheckMeshPlantDraw();CheckSurfaceDraw();}},{"trees",[]{CheckTreeCards(testDriver);}}};
         for(const auto& w:wanted)Require(std::any_of(std::begin(parts),std::end(parts),[&](const auto& p){return w==p.first;}),"no part named "+w);
+        if(!wanted.empty()&&std::find(wanted.begin(),wanted.end(),"core")==wanted.end())UseShaderCache(std::filesystem::path(NMN_TEST_OUTPUT).parent_path()/"TestShaders");
         for(const auto& [name,run]:parts)if(wanted.empty()||std::find(wanted.begin(),wanted.end(),name)!=wanted.end())run();
         return 0;
     } catch(const std::exception& error) {std::cerr<<"FAIL: "<<error.what()<<'\n';return 1;}
