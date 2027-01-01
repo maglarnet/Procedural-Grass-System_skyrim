@@ -3,29 +3,20 @@
 #include "GrassWorld.h"
 #include <algorithm>
 #include <cmath>
-
-// Skyrim VR draws both eyes side by side into one target. The grass is selected once, from a view that
-// holds both eyes' frusta, and drawn once for each eye into its half.
-// Matrices are row-major and take row vectors: view = [p - adjust, 1] * View.
 namespace NMN::Grass::Stereo {
-// Where the eye stands, relative to its view's adjust.
 inline Vec3 EyeCentre(const View& v) {
     const auto& m=v.view;
     return {-(m[12]*m[0]+m[13]*m[1]+m[14]*m[2]),-(m[12]*m[4]+m[13]*m[5]+m[14]*m[6]),-(m[12]*m[8]+m[13]*m[9]+m[14]*m[10])};
 }
-// Moves a view matrix, or a view-projection, to another origin: the new one takes points relative to adjust - shift.
 inline void Shift(std::array<float,16>& m,Vec3 shift) {
     for(int c=0;c<4;++c)m[12+c]+=shift.x*m[c]+shift.y*m[4+c]+shift.z*m[8+c];
 }
-// Puts the right eye on the left eye's adjust, so that one set of world-relative data serves both.
 inline void ShareAdjust(View& right,const View& left) {
     const Vec3 now{left.adjust.x-right.adjust.x,left.adjust.y-right.adjust.y,left.adjust.z-right.adjust.z};
     const Vec3 before{left.previousAdjust.x-right.previousAdjust.x,left.previousAdjust.y-right.previousAdjust.y,left.previousAdjust.z-right.previousAdjust.z};
     Shift(right.view,now);Shift(right.viewProjNow,now);Shift(right.viewProjPrev,before);
     right.adjust=left.adjust;right.previousAdjust=left.previousAdjust;
 }
-// A symmetric view that sees everything either eye sees. Both eyes must share one adjust.
-// It stands behind the point between the eyes, far enough back that each eye is inside its frustum.
 inline bool Combine(const View& left,const View& right,View& both) {
     const auto& l=left.view;
     const float forward=left.projection[11]<0?-1.0f:1.0f;

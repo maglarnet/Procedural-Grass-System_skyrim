@@ -602,7 +602,6 @@ void CheckDraw(D3D_DRIVER_TYPE driver) {
         Require(renderer.SetCards(device.Get(),layout,1,files.colour.data()+128,files.normal.data()+128,shapes,error),"the cards upload again: "+error);
     }
     {
-        // Skyrim VR: both eyes drawn into one target, each into its half, must give what each eye gives drawn alone.
         CardInstance tree;tree.place[0]=1000;
         Require(renderer.SetInstances(device.Get(),std::span<const CardInstance>(&tree,1),error),"the two eyes' tree uploads: "+error);
         const CardHide shown;

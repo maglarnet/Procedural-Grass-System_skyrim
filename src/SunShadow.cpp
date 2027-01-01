@@ -50,7 +50,6 @@ float TexelUnits(const float (&m)[16],std::uint32_t width) {
     return std::isfinite(texel)?std::min(texel,200.0f):0.0f;
 }
 }
-// One cascade of the sun's shadow map. Skyrim VR keeps a camera for each eye in its descriptors, so they are laid out differently.
 struct Cascade {const void* transform{};std::uint32_t slice{},target{};};
 std::uint32_t CascadeCount(RE::BSShadowDirectionalLight* sun) {
     return REL::Module::IsVR()?sun->GetVRRuntimeData().shadowmapDescriptors.size():sun->GetRuntimeData().shadowmapDescriptors.size();

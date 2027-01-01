@@ -764,7 +764,6 @@ void CheckWetness() {
     std::cout<<"Wetness: soaks, dries, caps, restarts: PASS\n";
 }
 void CheckStereo() {
-    // Two eyes of a headset: turned and pitched, 4.4 units apart, each frustum wider to its own side.
     const float yaw=0.7f,pitch=-0.3f;
     const float right[3]{std::cos(yaw),-std::sin(yaw),0},ahead[3]{std::sin(yaw)*std::cos(pitch),std::cos(yaw)*std::cos(pitch),std::sin(pitch)};
     const float up[3]{right[1]*ahead[2]-right[2]*ahead[1],right[2]*ahead[0]-right[0]*ahead[2],right[0]*ahead[1]-right[1]*ahead[0]};
@@ -1572,7 +1571,6 @@ void CheckGPU() {
         std::cout<<"Clump raster: off-screen anchors with visible bent blades and pixel-identical coarse/fine draws at scale 1/4: PASS\n";
     }
     {
-        // Skyrim VR: two eyes side by side in one target, selected once from the combined view. Each half must be the picture that eye draws alone.
         const D3D11_VIEWPORT halves[2]{{0,0,width/2.0f,static_cast<float>(height),0,1},{width/2.0f,0,width/2.0f,static_cast<float>(height),0,1}};
         View eyes[2]{view,view};Constants eyeConstants[2]{constants,constants};
         for(int e=0;e<2;++e) {

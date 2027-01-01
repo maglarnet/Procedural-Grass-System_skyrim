@@ -278,9 +278,7 @@ void ApplyLook(const LookValues& v,Limits& l,Constants& c) {
     c.head[0]=1-v.headLength;c.head[1]=v.headWidth;c.head[2]=v.stemWidth;c.head[3]=v.seedHeads;
     copy(v.head,c.headGreen);copy(v.dryHead,c.headDry);c.stiffness[0]=v.stiffness*windStiffness;
 }
-// Skyrim VR: view holds both eyes and is what the grass is selected from; eye holds the two the grass is drawn for.
 struct Camera {View view;bool valid{};unsigned eyes=1;std::array<View,2> eye{};};
-// What this frame is drawn for: the screen, or the two halves of Skyrim VR's target. Render fills it.
 struct EyeDraw {View view;D3D11_VIEWPORT viewport{};};
 unsigned eyeCount=1;std::array<EyeDraw,2> eyeDraws;
 void ForEye(Constants& constants,unsigned eye) {
@@ -1454,7 +1452,6 @@ bool ReadEye(View& v,std::uint32_t eye) {
     if(REL::Module::IsVR())fill(state->GetVRRuntimeData());else fill(state->GetRuntimeData());
     return true;
 }
-// Skyrim VR: the two eyes stand beside the world-root camera, each with a frustum of its own.
 Camera ReadEyes(const View& first) {
     Camera result;
     View left=first,right=first;
@@ -2360,7 +2357,6 @@ void RenderTreeColour(RE::BSGraphics::State* graphics,RE::BSGraphics::Renderer* 
         DrawTreeCards(context,color,motion,depth,c,treePass.light,treePass.crowns,treePass.sway,treePass.hidden,treePass.way,eyeCount>1?&eyeDraws[eye].viewport:&treePass.viewport,true,&treePass.shadow);
     }
 }
-// The far ground, once for each eye.
 bool DrawFarGround(ID3D11DeviceContext* context,ID3D11RenderTargetView* color,ID3D11ShaderResourceView* sceneDepth,const Constants& constants,bool reversed,std::string& error) {
     for(unsigned eye=0;eye<eyeCount;++eye) {
         Constants c=constants;ForEye(c,eye);
@@ -2939,8 +2935,7 @@ void Install() {
         ShadowMapsHook::original=SKSE::GetTrampoline().write_call<5>(shadows,ShadowMapsHook::Thunk);
         SunShadow::NoteHook(true);shadowHooked=true;
     } else SKSE::log::warn("NMN shadows: the call to the game's shadow-map pass was not found; the grass draws in the sun");
-    // VR Address Library has no entries for the three setup functions of the game's fog pass, so its draws are found by their place.
-    // There the fog setups with and without ambient occlusion both end in the draw at +0x7AF.
+    // The fog setups are not in VR Address Library; both end in the draw at +0x7AF.
     if(REL::Module::IsVR()) {
         const auto start=REL::RelocationID(100520,107245).address(),draw=REL::RelocationID(100951,107733).address();
         const auto setup=CallTarget(start+0x7A4);

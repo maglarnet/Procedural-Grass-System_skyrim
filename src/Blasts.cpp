@@ -14,7 +14,7 @@
 namespace NMN::Grass::Blasts {
 namespace {
 using Clock=std::chrono::steady_clock;
-// Skyrim VR has one more virtual function in TESObjectREFR, so every slot after it is one further.
+// TESObjectREFR has one more virtual function in VR.
 std::size_t VRSlot() {return REL::Module::IsVR()?1:0;}
 struct Seen {float x{},y{},z{},radius{},force{};bool underwater{},chain{};std::uint32_t form{},base{};RE::TESForm* baseForm{};RE::MagicItem* spell{};Clock::time_point when;};
 struct Hit {float x{},y{},z{};std::uint32_t projectile{};RE::BGSProjectile* base{};RE::BGSExplosion* explosion{};RE::MagicItem* spell{};Contact::Shot shot{};bool actor{},flame{};Clock::time_point when;};

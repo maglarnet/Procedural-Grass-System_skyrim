@@ -62,7 +62,6 @@ public:
     void StagePlacement(const Limits& limits,Snapshot&& snapshot,bool validated);
     bool DrawStaged(ID3D11DeviceContext* context,ID3D11RenderTargetView* color,ID3D11DepthStencilView* depth,
         const View& view,const Constants& constants,bool reversed,std::string& error,DrawPass pass=DrawPass::Full,const D3D11_VIEWPORT* viewport=nullptr);
-    // Draws the last selection once more, as the same pass, with other constants and viewport: the second eye of Skyrim VR.
     bool DrawAgain(ID3D11DeviceContext* context,ID3D11RenderTargetView* color,ID3D11DepthStencilView* depth,
         const View& view,const Constants& constants,bool reversed,std::string& error,DrawPass pass,const D3D11_VIEWPORT* viewport);
     void ClearPlacement();
