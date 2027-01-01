@@ -4,6 +4,7 @@
 #include "BloodShaders.h"
 #include "PlantSunShaders.h"
 #include "PlantBendShaders.h"
+#include "PlantAtlasShaders.h"
 namespace NMN::Grass {
 inline constexpr char MeshPlantSource[]=R"hlsl(
 cbuffer NMN_Frame : register(b0) {
@@ -25,7 +26,7 @@ cbuffer NMN_Frame : register(b0) {
     float4 Rounding;
 };
 cbuffer NMN_MeshDraw : register(b1) {float4 LocalX;float4 LocalY;float4 LocalZ;float4 MeshInfo;float4 MeshMore;};
-)hlsl" NMN_GLOSS_HLSL NMN_PLANT_SUN_HLSL NMN_BLOOD_HLSL NMN_PLANT_BEND_HLSL R"hlsl(
+)hlsl" NMN_GLOSS_HLSL NMN_PLANT_SUN_HLSL NMN_BLOOD_HLSL NMN_PLANT_BEND_HLSL NMN_PLANT_ATLAS_HLSL R"hlsl(
 Texture2D<float4> MeshDiffuse : register(t5);
 SamplerState MeshSampler : register(s1);
 struct MeshIn {
@@ -93,8 +94,7 @@ float3x3 TangentFrame(float3 n,float3 p,float2 uv) {
 }
 MeshOutput MeshPS(MeshVarying input) {
     float width,height;MeshDiffuse.GetDimensions(width,height);
-    const float3 mark=MeshDiffuse.Load(int3(0,int(height)-1,0)).xyz*2-1;
-    const float complex=abs(length(mark)-1)<0.03?1:0;
+    const float complex=PlantAtlas(MeshDiffuse,float2(width,height));
     const float4 texel=MeshDiffuse.Sample(MeshSampler,float2(input.uv.x,input.uv.y*lerp(1,0.5,complex)));
     const float4 mappedTexel=MeshDiffuse.Sample(MeshSampler,float2(input.uv.x,0.5+input.uv.y*0.5));
     const float3 mapped=mappedTexel.xyz*2-1;

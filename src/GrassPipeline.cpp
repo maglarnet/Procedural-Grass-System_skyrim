@@ -67,6 +67,7 @@ bool Pipeline::Create(ID3D11Device* device,unsigned capacity,std::string& error)
         sampler.AddressU=sampler.AddressV=sampler.AddressW=D3D11_TEXTURE_ADDRESS_WRAP;sampler.MaxLOD=D3D11_FLOAT32_MAX;sampler.ComparisonFunc=D3D11_COMPARISON_NEVER;
         if(!Check(device->CreateSamplerState(&sampler,&plantSampler_),"Create plant texture sampler",error))return false;
         Name(plantPsTextured_.Get(),"NMN_Grass.PlantTexturedPS");Name(plantSampler_.Get(),"NMN_Grass.PlantTextureSampler");
+        if(std::string ignored;!plantMarks_.Create(device,ignored))plantMarks_={}; // Pixels can still check the texture themselves.
     }
     D3D11_BUFFER_DESC draw{};draw.ByteWidth=32;draw.Usage=D3D11_USAGE_DYNAMIC;draw.BindFlags=D3D11_BIND_CONSTANT_BUFFER;draw.CPUAccessFlags=D3D11_CPU_ACCESS_WRITE;
     if(!Check(device->CreateBuffer(&draw,nullptr,&plantDraw_),"Create plant draw constants",error))return false;
@@ -221,10 +222,13 @@ bool Pipeline::DrawPlants(ID3D11DeviceContext* context,const View& view,const Co
         }
         float alpha=textured?uploadedPlants_->plants[p].alpha:0.0f;std::uint32_t alphaBits;std::memcpy(&alphaBits,&alpha,4);
         const float isTextured=textured?1.0f:0.0f;std::uint32_t texturedBits;std::memcpy(&texturedBits,&isTextured,4);
+        const auto mark=plantMarks_.Of(texture);
+        const float size[2]{mark.complex?-mark.width:mark.width,mark.height};
+        std::uint32_t sizeBits[2];std::memcpy(sizeBits,size,sizeof(size));
         const auto variants=std::min<unsigned>(static_cast<unsigned>(rows[p].shape[2]+0.5f),kMaxPlantVariants);
         for(unsigned v=0;v<variants;++v)for(unsigned l=firstLevel;l<3;++l) {
             const unsigned k=v*3+l,count=rows[p].ranges[k*2+1];if(!count)continue;
-            const std::uint32_t draw[8]{static_cast<std::uint32_t>(p*Selection::kPlantBinsPerPlant+k),rows[p].ranges[k*2],static_cast<std::uint32_t>(p),l,alphaBits,texturedBits,0,0};
+            const std::uint32_t draw[8]{static_cast<std::uint32_t>(p*Selection::kPlantBinsPerPlant+k),rows[p].ranges[k*2],static_cast<std::uint32_t>(p),l,alphaBits,texturedBits,sizeBits[0],sizeBits[1]};
             D3D11_MAPPED_SUBRESOURCE mapped{};
             if(FAILED(context->Map(plantDraw_.Get(),0,D3D11_MAP_WRITE_DISCARD,0,&mapped))) {error="NMN: Map plant draw constants failed";return false;}
             std::memcpy(mapped.pData,draw,sizeof(draw));context->Unmap(plantDraw_.Get(),0);
@@ -404,6 +408,7 @@ bool Pipeline::RunAndDraw(ID3D11DeviceContext* context,ID3D11RenderTargetView* c
         if(!UpdateSpecies(context,input,limits_,error)||!UpdatePlants(context,error)) {telemetry_.SelectionDone(context);telemetry_.End(context,selection_.Statistics());return false;}
         if(!selection_.Run(context,view,error)) {telemetry_.SelectionDone(context);telemetry_.End(context,selection_.Statistics());return false;}
         telemetry_.SelectionDone(context);
+        plantMarks_.Update(context,plantTextures_);
     }
     const bool depthOnly=pass==DrawPass::DepthOnly;
     Bind(context,depthOnly?nullptr:color,depth,reversed);BindSurface(context);

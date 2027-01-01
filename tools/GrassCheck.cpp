@@ -16,6 +16,7 @@
 #include "EnbSafeShader.h"
 #include "GrassSpecies.h"
 #include "PlantFile.h"
+#include "PlantMarks.h"
 #include "SurfaceAtlas.h"
 #include "DdsImage.h"
 #include "WorkFolder.h"
@@ -1059,6 +1060,62 @@ void CheckCore() {
     std::cout<<"Wide-area CPU reference (no frustum): "<<coverage.RootCount()<<" roots, "<<coverage.TileCount()<<" tiles, "<<Count(wideFrame)<<" blades, "<<elapsed<<" ms build\n";
     std::cout<<"CPU: placement, world tiles, deduplication, resets, budgets, stable LODs, frustum: PASS\n";
 }
+void CheckPlantMarks() {
+    ComPtr<ID3D11Device> device;ComPtr<ID3D11DeviceContext> context;
+    HR(D3D11CreateDevice(nullptr,testDriver,nullptr,0,nullptr,0,D3D11_SDK_VERSION,&device,nullptr,&context));
+    struct Asked {std::string what;unsigned width,height;std::uint32_t corner,rest;DXGI_FORMAT format;bool complex;std::vector<std::uint32_t> firstRow{};};
+    // A texel's colours, 8 bits each from the lowest: 128,128,255 reads as a normal of length 1.
+    const std::vector<Asked> all{{"an atlas",64,64,0xFFFF8080,0xFF305020,DXGI_FORMAT_R8G8B8A8_UNORM,true},{"a plain leaf",64,64,0xFF305020,0xFFFF8080,DXGI_FORMAT_R8G8B8A8_UNORM,false},
+        {"a clear corner",32,128,0x00000000,0xFF305020,DXGI_FORMAT_R8G8B8A8_UNORM,false},{"a mid grey corner",128,32,0xFF808080,0xFFFF8080,DXGI_FORMAT_R8G8B8A8_UNORM,false},{"one texel, a normal",1,1,0x00FF8080,0,DXGI_FORMAT_R8G8B8A8_UNORM,true},
+        {"one row",16,1,0xFFC0C060,0xFF808080,DXGI_FORMAT_B8G8R8A8_UNORM,false},{"a sideways normal",37,21,0xFF80FF80,0xFF101010,DXGI_FORMAT_B8G8R8A8_UNORM,false},
+        {"a slightly short normal",64,64,0xFFFB8080,0xFF101010,DXGI_FORMAT_R8G8B8A8_UNORM,true},
+        {"a corner outside the tolerance",64,64,0xFFF88080,0xFF101010,DXGI_FORMAT_R8G8B8A8_UNORM,false},
+        {"ColumbineDrJ",64,64,0x002A4134,0,DXGI_FORMAT_R8G8B8A8_UNORM,false},
+        {"NettleDrJ_Y",64,64,0x00224643,0,DXGI_FORMAT_R8G8B8A8_UNORM,false},
+        {"swordfern",64,64,0x002C4337,0,DXGI_FORMAT_R8G8B8A8_UNORM,false},
+        {"empty lower half",10,20,0,0,DXGI_FORMAT_R8G8B8A8_UNORM,false},
+        {"one normal among clear texels",10,20,0,0,DXGI_FORMAT_R8G8B8A8_UNORM,true,{0x00FF8080}},
+        {"half normals at the aspect threshold",10,19,0,0,DXGI_FORMAT_R8G8B8A8_UNORM,true,{0x00F08080,0xFF000000}},
+        {"below half including opaque black",10,20,0,0,DXGI_FORMAT_R8G8B8A8_UNORM,false,{0x00FF8080,0xFF000000,0x00305020}},
+        {"below the aspect threshold",10,18,0,0x00FF8080,DXGI_FORMAT_R8G8B8A8_UNORM,false}};
+    std::vector<ComPtr<ID3D11ShaderResourceView>> views;std::vector<ID3D11ShaderResourceView*> raw;
+    for(const auto& a:all) {
+        std::vector<std::uint32_t> texels(a.width*a.height,a.rest);texels[(a.height-1)*a.width]=a.corner;
+        // Sparse cases are 10 pixels wide, with samples at x=1,3,5,7,9.
+        for(std::size_t x=0;x<a.firstRow.size();++x)texels[(a.height*55/100)*a.width+1+2*x]=a.firstRow[x];
+        const D3D11_SUBRESOURCE_DATA initial{texels.data(),a.width*4,0};
+        D3D11_TEXTURE2D_DESC desc{};desc.Width=a.width;desc.Height=a.height;desc.MipLevels=desc.ArraySize=1;desc.Format=a.format;desc.SampleDesc.Count=1;desc.BindFlags=D3D11_BIND_SHADER_RESOURCE;
+        ComPtr<ID3D11Texture2D> texture;HR(device->CreateTexture2D(&desc,&initial,&texture));HR(device->CreateShaderResourceView(texture.Get(),nullptr,&views.emplace_back()));raw.push_back(views.back().Get());
+    }
+    {   // as the game has them: a block compressed atlas, its corner block all one colour
+        struct Block {std::uint64_t alpha;std::uint16_t colours[2];std::uint32_t picks;};std::array<Block,16> blocks;blocks.fill({0xFF,{0x3286,0x3286},0});blocks[12].colours[0]=blocks[12].colours[1]=0x841F; // 16,32,31 of 5:6:5 bits
+        const D3D11_SUBRESOURCE_DATA initial{blocks.data(),64,0};D3D11_TEXTURE2D_DESC desc{};desc.Width=desc.Height=16;desc.MipLevels=desc.ArraySize=1;desc.Format=DXGI_FORMAT_BC3_UNORM;desc.SampleDesc.Count=1;desc.Usage=D3D11_USAGE_IMMUTABLE;desc.BindFlags=D3D11_BIND_SHADER_RESOURCE;
+        ComPtr<ID3D11Texture2D> texture;HR(device->CreateTexture2D(&desc,&initial,&texture));HR(device->CreateShaderResourceView(texture.Get(),nullptr,&views.emplace_back()));raw.push_back(views.back().Get());
+    }
+    raw.push_back(nullptr);raw.push_back(raw[0]); // a plant without a texture, and two plants with the same
+    PlantMarks marks;std::string error;Require(marks.Create(device.Get(),error),error);
+    // MarkCS runs one thread per texture. Count every invocation, including repeated updates.
+    D3D11_QUERY_DESC desc{D3D11_QUERY_PIPELINE_STATISTICS,0};ComPtr<ID3D11Query> query;HR(device->CreateQuery(&desc,&query));
+    context->Begin(query.Get());
+    marks.Update(context.Get(),raw);Require(!marks.Of(raw[0]).known,"the first update does not wait for an answer");
+    const auto until=std::chrono::steady_clock::now()+std::chrono::seconds(30);
+    auto known=[&]{return std::ranges::all_of(raw,[&](auto* t){return !t||marks.Of(t).known;});};
+    while(!known()&&std::chrono::steady_clock::now()<until) {context->Flush();Sleep(1);marks.Update(context.Get(),raw);}
+    Require(known(),"every texture's answer comes in");
+    for(int i=0;i<10;++i)marks.Update(context.Get(),raw);
+    context->End(query.Get());
+    D3D11_QUERY_DATA_PIPELINE_STATISTICS stats{};HRESULT hr;
+    while((hr=context->GetData(query.Get(),&stats,sizeof(stats),0))==S_FALSE&&std::chrono::steady_clock::now()<until)std::this_thread::yield();
+    Require(hr==S_OK&&stats.CSInvocations==views.size(),"one MarkCS per texture ("+std::to_string(stats.CSInvocations)+" invocations)");
+    for(std::size_t i=0;i<all.size();++i) {
+        const auto m=marks.Of(raw[i]);Require(m.complex==all[i].complex&&m.width==static_cast<float>(all[i].width)&&m.height==static_cast<float>(all[i].height),all[i].what+" is taken for what it is");
+    }
+    const auto packed=marks.Of(raw[all.size()]);Require(packed.complex&&packed.width==16&&packed.height==16,"a block compressed atlas");
+    Require(!marks.Of(nullptr).known,"no texture has no answer");
+    auto held=[&]{raw[1]->AddRef();return raw[1]->Release();};const auto with=held();marks.Update(context.Get(),std::span(raw).first(1));
+    Require(!marks.Of(raw[1]).known&&marks.Of(raw[0]).known&&held()==with-1,"a texture no longer used is let go of");
+    std::cout<<"Plant marks: "<<views.size()<<" textures, "<<stats.CSInvocations<<" MarkCS invocations, unused textures released: PASS\n";
+}
 void CheckPlantDraw() {
     ComPtr<ID3D11Device> device;ComPtr<ID3D11DeviceContext> context;
     HR(D3D11CreateDevice(nullptr,testDriver,nullptr,0,nullptr,0,D3D11_SDK_VERSION,&device,nullptr,&context));
@@ -1132,7 +1189,7 @@ void CheckPlantDraw() {
     PlantAsset textured=plant;textured.id="textured_card";textured.texture="textures\\test\\card.dds";textured.alpha=0.5f;
     for(auto& lod:textured.variants[0])for(auto& v:lod) {v.color[0]=v.color[1]=v.color[2]=1;v.surface[0]=v.position[0]>0?1.0f:0.0f;v.surface[1]=v.position[2]>0?0.0f:1.0f;}
     auto image=[&](unsigned w,unsigned h,const std::vector<std::uint32_t>& texels) {
-        D3D11_TEXTURE2D_DESC t{};t.Width=w;t.Height=h;t.MipLevels=t.ArraySize=1;t.Format=DXGI_FORMAT_R8G8B8A8_UNORM;t.SampleDesc.Count=1;t.Usage=D3D11_USAGE_IMMUTABLE;t.BindFlags=D3D11_BIND_SHADER_RESOURCE;
+        D3D11_TEXTURE2D_DESC t{};t.Width=w;t.Height=h;t.MipLevels=t.ArraySize=1;t.Format=DXGI_FORMAT_R8G8B8A8_UNORM;t.SampleDesc.Count=1;t.BindFlags=D3D11_BIND_SHADER_RESOURCE;
         D3D11_SUBRESOURCE_DATA init{texels.data(),w*4,0};ComPtr<ID3D11Texture2D> tex;HR(device->CreateTexture2D(&t,&init,&tex));
         ComPtr<ID3D11ShaderResourceView> view;HR(device->CreateShaderResourceView(tex.Get(),nullptr,&view));return view;
     };
@@ -1140,6 +1197,8 @@ void CheckPlantDraw() {
     const auto halfClear=image(4,1,{0xFFFFFF00u,0xFFFFFF00u,0x00FFFF00u,0x00FFFF00u});
     std::vector<std::uint32_t> atlasTexels(32);for(int i=0;i<32;++i)atlasTexels[i]=i<16?0xFFFFFF00u:0x00FF8080u;
     const auto complexAtlas=image(4,8,atlasTexels);
+    atlasTexels[28]=0; // The clear corner leaves the lower half to identify this atlas.
+    const auto clearCorner=image(4,8,atlasTexels);
     auto mipped=[&](unsigned w,unsigned h,std::uint32_t texel) {
         D3D11_TEXTURE2D_DESC t{};t.Width=w;t.Height=h;t.MipLevels=0;t.ArraySize=1;t.Format=DXGI_FORMAT_R8G8B8A8_UNORM;t.SampleDesc.Count=1;t.Usage=D3D11_USAGE_IMMUTABLE;t.BindFlags=D3D11_BIND_SHADER_RESOURCE;
         unsigned levels=1;for(unsigned m=std::max(w,h);m>1;m/=2)++levels;
@@ -1150,24 +1209,52 @@ void CheckPlantDraw() {
     };
     const auto farPetal=mipped(4096,4,0x66FFFF00u);
     pipeline.SetPlants(std::make_shared<const PlantSet>(BuildPlantSet({textured},2)));
+    desc.Format=DXGI_FORMAT_D32_FLOAT;
+    ComPtr<ID3D11Texture2D> depthRead,motionRead,motion;ComPtr<ID3D11RenderTargetView> motionView;
+    HR(device->CreateTexture2D(&desc,nullptr,&depthRead));
+    desc.Format=DXGI_FORMAT_R16G16_FLOAT;HR(device->CreateTexture2D(&desc,nullptr,&motionRead));
+    desc.BindFlags=D3D11_BIND_RENDER_TARGET;desc.Usage=D3D11_USAGE_DEFAULT;desc.CPUAccessFlags=0;
+    HR(device->CreateTexture2D(&desc,nullptr,&motion));HR(device->CreateRenderTargetView(motion.Get(),nullptr,&motionView));
+    pipeline.SetMotionTarget(motionView.Get());
+    for(int r=0;r<4;++r)for(int c=0;c<4;++c)for(int k=0;k<4;++k)constants.viewProjNow[r*4+c]+=view.view[r*4+k]*view.projection[k*4+c];
+    std::memcpy(constants.viewProjPrev,constants.viewProjNow,64);constants.viewProjPrev[12]+=2.5f;constants.motion[1]=1;
+    auto pixels=[&](ID3D11Texture2D* source,ID3D11Texture2D* staging) {
+        context->CopyResource(staging,source);D3D11_MAPPED_SUBRESOURCE map{};HR(context->Map(staging,0,D3D11_MAP_READ,0,&map));
+        std::vector<unsigned char> bytes(width*height*4);
+        for(unsigned y=0;y<height;++y)std::memcpy(bytes.data()+y*width*4,static_cast<const unsigned char*>(map.pData)+y*map.RowPitch,width*4);
+        context->Unmap(staging,0);return bytes;
+    };
     auto drawTextured=[&](ID3D11ShaderResourceView* texture) {
         pipeline.SetPlantTextures(texture?std::vector<ID3D11ShaderResourceView*>{texture}:std::vector<ID3D11ShaderResourceView*>{});
-        const float clear[4]{0,0,0,1};unsigned cyan=0,other=0;
-        for(int frame=0;frame<4;++frame) {
-            context->ClearRenderTargetView(rtv.Get(),clear);context->ClearDepthStencilView(dsv.Get(),D3D11_CLEAR_DEPTH,1,0);
+        const float clear[4]{0,0,0,1};
+        auto picture=[&] {
+            context->ClearRenderTargetView(rtv.Get(),clear);context->ClearRenderTargetView(motionView.Get(),clear);context->ClearDepthStencilView(dsv.Get(),D3D11_CLEAR_DEPTH,1,0);
             Require(pipeline.DrawGenerated(context.Get(),rtv.Get(),dsv.Get(),world,view,constants,false,error),error);
-        }
-        context->CopyResource(readback.Get(),color.Get());D3D11_MAPPED_SUBRESOURCE map{};HR(context->Map(readback.Get(),0,D3D11_MAP_READ,0,&map));
-        for(unsigned y=0;y<height;++y)for(unsigned x=0;x<width;++x) {
-            const auto* p=static_cast<const unsigned char*>(map.pData)+y*map.RowPitch+x*4;
+            return std::array{pixels(color.Get(),readback.Get()),pixels(depth.Get(),depthRead.Get()),pixels(motion.Get(),motionRead.Get())};
+        };
+        // Reading the first frame back also completes the mark queued before the draw.
+        const auto first=picture(),marked=picture();
+        Require(first==marked,"the first and marked plant draws match bit for bit");
+        unsigned cyan=0,other=0;
+        for(std::size_t i=0;i<marked[0].size();i+=4) {
+            const auto* p=marked[0].data()+i;
             cyan+=p[1]>p[0]+30&&p[2]>p[0]+30;other+=p[0]>p[1]+40&&p[2]>p[1]+40;
         }
-        context->Unmap(readback.Get(),0);return std::pair{cyan,other};
+        return std::pair{cyan,other};
     };
     const auto [waiting,waitingOther]=drawTextured(nullptr);
     const auto [full,fullOther]=drawTextured(opaque.Get());
     const auto [cut,cutOther]=drawTextured(halfClear.Get());
     const auto [complex,complexOther]=drawTextured(complexAtlas.Get());
+    Require(drawTextured(clearCorner.Get()).first>full*85/100,"the atlas still covers the cards with a clear corner");
+    // Remove the normals after marking. Only a fresh view should now draw the transparent lower half.
+    std::fill(atlasTexels.begin()+16,atlasTexels.end(),0x00FFFF00u);
+    ComPtr<ID3D11Resource> atlas;clearCorner->GetResource(&atlas);context->UpdateSubresource(atlas.Get(),0,nullptr,atlasTexels.data(),16,0);
+    const auto cached=drawTextured(clearCorner.Get()).first;
+    const auto plain=image(4,8,atlasTexels);
+    const auto fresh=drawTextured(plain.Get()).first;
+    Require(cached>full*85/100&&fresh>full/4&&fresh<full*3/4,"only the marked texture keeps its atlas layout");
+    std::cout<<"Plant marks: first and cached colour, depth and motion match bit for bit, cached atlas layout reused: PASS\n";
     const auto [shrunk,shrunkOther]=drawTextured(farPetal.Get());
     pipeline.SetPlantTextures({});
     Require(waiting==0&&waitingOther==0,"a textured plant whose texture has not loaded draws nothing");
@@ -1805,7 +1892,7 @@ int main(int argc,char** argv) {
         std::vector<std::string> wanted;for(int i=1;i<argc;++i)if(const std::string a=argv[i];a=="--hardware")testDriver=D3D_DRIVER_TYPE_HARDWARE;else wanted.push_back(a);
         if(wanted.size()==2&&wanted[0]=="areas") {CheckSplitPresets(wanted[1]);return 0;}
         const std::pair<const char*,void(*)()> parts[]{{"core",[]{CheckSeasonMarks();CheckShaderCache();CheckCore();CheckGround();CheckFarCache();CheckFarSource();}},{"selection",[]{CheckSelection(testDriver);}},
-            {"draw",[]{CheckCapture(testDriver);CheckGPU();CheckEarlyGrass();}},{"plants",[]{CheckPlantDraw();CheckMeshPlantDraw();CheckSurfaceDraw();}},{"trees",[]{CheckTreeCards(testDriver);}}};
+            {"draw",[]{CheckCapture(testDriver);CheckGPU();CheckEarlyGrass();}},{"plants",[]{CheckPlantMarks();CheckPlantDraw();CheckMeshPlantDraw();CheckSurfaceDraw();}},{"trees",[]{CheckTreeCards(testDriver);}}};
         for(const auto& w:wanted)Require(std::any_of(std::begin(parts),std::end(parts),[&](const auto& p){return w==p.first;}),"no part named "+w);
         if(!wanted.empty()&&std::find(wanted.begin(),wanted.end(),"core")==wanted.end())UseShaderCache(std::filesystem::path(NMN_TEST_OUTPUT).parent_path()/"TestShaders");
         for(const auto& [name,run]:parts)if(wanted.empty()||std::find(wanted.begin(),wanted.end(),name)!=wanted.end())run();

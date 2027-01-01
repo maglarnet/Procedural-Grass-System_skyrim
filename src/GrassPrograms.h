@@ -21,7 +21,7 @@ struct Programs {
     Microsoft::WRL::ComPtr<ID3DBlob> marksCut;
     Microsoft::WRL::ComPtr<ID3DBlob> bloodStamp;
     Microsoft::WRL::ComPtr<ID3DBlob> plantVertex,plantPixel;
-    Microsoft::WRL::ComPtr<ID3DBlob> plantPixelTextured;
+    Microsoft::WRL::ComPtr<ID3DBlob> plantPixelTextured,plantMark;
     Microsoft::WRL::ComPtr<ID3DBlob> meshVertex,meshPixel;
     Microsoft::WRL::ComPtr<ID3DBlob> cardVertex,cardPixel;
     Microsoft::WRL::ComPtr<ID3DBlob> cardDownVertex,cardDownPixel;
