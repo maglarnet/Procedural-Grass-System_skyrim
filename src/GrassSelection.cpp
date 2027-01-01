@@ -13,6 +13,7 @@ namespace NMN::Grass {
 using Microsoft::WRL::ComPtr;
 namespace {
 constexpr UINT kSelectionSrvs=27;
+static_assert(kSelectionSrvs<=StateGuard::kCsSrvs,"StateGuard must restore every compute SRV written by selection");
 bool Check(HRESULT result,const char* name,std::string& error) {
     if(SUCCEEDED(result))return true;
     error=std::string(name)+" failed (HRESULT "+std::to_string(static_cast<unsigned>(result))+")";return false;

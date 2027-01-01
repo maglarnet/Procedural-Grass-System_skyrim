@@ -896,7 +896,6 @@ bool TreeCrownRenderer::Draw(ID3D11DeviceContext* context,ID3D11RenderTargetView
     context->GSSetShader(nullptr,nullptr,0);context->HSSetShader(nullptr,nullptr,0);context->DSSetShader(nullptr,nullptr,0);
     ID3D11Buffer* buffers[3]{frame_.Get(),draw_.Get(),prune_.Get()};context->VSSetConstantBuffers(0,3,buffers);context->PSSetConstantBuffers(0,3,buffers);
     ID3D11ShaderResourceView* vertexViews[2]{drawDataView_.Get(),elementsView_.Get()};context->VSSetShaderResources(2,2,vertexViews);
-    ID3D11ShaderResourceView* pixelViews[4]{nullptr,nullptr,shaded?shadow->map:nullptr,nullptr};context->PSSetShaderResources(0,4,pixelViews);
     ID3D11SamplerState* samplers[3]{clampSampler_.Get(),shadowSampler_.Get(),wrapSampler_.Get()};context->PSSetSamplers(0,3,samplers);
     {
         ID3D11Buffer* vb=vertices_.Get();const UINT stride=sizeof(CrownVertex),offset=0;context->IASetVertexBuffers(0,1,&vb,&stride,&offset);
@@ -915,6 +914,7 @@ bool TreeCrownRenderer::Draw(ID3D11DeviceContext* context,ID3D11RenderTargetView
         if(!put())return false;
         ID3D11RenderTargetView* targets[2]{color,motion};
         context->OMSetRenderTargets(withColour?(motion?2:1):0,withColour?targets:nullptr,depth);
+        ID3D11ShaderResourceView* pixelViews[4]{nullptr,nullptr,shaded?shadow->map:nullptr,nullptr};context->PSSetShaderResources(0,4,pixelViews);
         context->OMSetDepthStencilState((withColour?depthRead_:depth_)[way.tests?1:0].Get(),0);
         auto& timer=timers_[nextTimer_];
         const bool timed=timer.disjoint&&!timer.pending;
