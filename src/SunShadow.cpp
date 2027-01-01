@@ -50,6 +50,14 @@ float TexelUnits(const float (&m)[16],std::uint32_t width) {
     return std::isfinite(texel)?std::min(texel,200.0f):0.0f;
 }
 }
+struct Cascade {const void* transform{};std::uint32_t slice{},target{};};
+std::uint32_t CascadeCount(RE::BSShadowDirectionalLight* sun) {
+    return REL::Module::IsVR()?sun->GetVRRuntimeData().shadowmapDescriptors.size():sun->GetRuntimeData().shadowmapDescriptors.size();
+}
+Cascade CascadeAt(RE::BSShadowDirectionalLight* sun,std::uint32_t i) {
+    auto read=[](const auto& d) {return Cascade{&d.lightTransform,d.shadowmapIndex,static_cast<std::uint32_t>(d.renderTarget)};};
+    return REL::Module::IsVR()?read(sun->GetVRRuntimeData().shadowmapDescriptors[i]):read(sun->GetRuntimeData().shadowmapDescriptors[i]);
+}
 void NoteHook(bool installed) {hooked.store(installed,std::memory_order_relaxed);}
 void Capture(ID3D11Device* device,ID3D11DeviceContext* context) {
     auto& c=captured;c.valid=false;
@@ -61,17 +69,16 @@ void Capture(ID3D11Device* device,ID3D11DeviceContext* context) {
     if(!scene) {c.off="no shadow scene node";return;}
     if(!sun) {c.off="the scene has no sun shadow light";return;}
     if(!renderer) {c.off="no renderer";return;}
-    const auto& light=sun->GetRuntimeData();
     const auto& directional=sun->GetShadowDirectionalLightRuntimeData();
-    const std::uint32_t count=std::min<std::uint32_t>(light.shadowmapDescriptors.size(),kShadowCascades);
+    const std::uint32_t count=std::min<std::uint32_t>(CascadeCount(sun),kShadowCascades);
     if(count==0) {c.off="the sun's light has no shadow map descriptors";return;}
     constexpr auto kTotal=static_cast<std::uint32_t>(RE::RENDER_TARGETS_DEPTHSTENCIL::kTOTAL);
     ID3D11ShaderResourceView* map=nullptr;std::uint32_t slices[kShadowCascades]{};
     for(std::uint32_t i=0;i<count;++i) {
-        const auto& descriptor=light.shadowmapDescriptors[i];
-        std::memcpy(c.world[i],&descriptor.lightTransform,sizeof(c.world[i]));
-        c.ends[i]=directional.endSplitDistances[i];slices[i]=descriptor.shadowmapIndex;
-        auto target=static_cast<std::uint32_t>(descriptor.renderTarget);
+        const auto descriptor=CascadeAt(sun,i);
+        std::memcpy(c.world[i],descriptor.transform,sizeof(c.world[i]));
+        c.ends[i]=directional.endSplitDistances[i];slices[i]=descriptor.slice;
+        auto target=descriptor.target;
         if(target>=kTotal)target=static_cast<std::uint32_t>(RE::RENDER_TARGETS_DEPTHSTENCIL::kSHADOWMAPS);
         auto* view=reinterpret_cast<ID3D11ShaderResourceView*>(renderer->GetDepthStencilData().depthStencils[target].depthSRV);
         if(i==0)map=view;else if(view!=map)map=nullptr;
@@ -116,11 +123,10 @@ bool FirstCascade(ID3D11Device* device,ID3D11DepthStencilView*& depth,D3D11_VIEW
     auto* sun=scene?scene->GetRuntimeData().sunShadowDirLight:nullptr;
     auto* renderer=RE::BSGraphics::Renderer::GetSingleton();
     if(!sun||!renderer) {why="no sun shadow light";return false;}
-    const auto& light=sun->GetRuntimeData();
-    if(light.shadowmapDescriptors.size()==0) {why="the sun's light has no shadow map descriptors";return false;}
-    const auto& descriptor=light.shadowmapDescriptors[0];
-    std::memcpy(worldToMap,&descriptor.lightTransform,sizeof(float)*16);
-    auto target=static_cast<std::uint32_t>(descriptor.renderTarget);
+    if(CascadeCount(sun)==0) {why="the sun's light has no shadow map descriptors";return false;}
+    const auto descriptor=CascadeAt(sun,0);
+    std::memcpy(worldToMap,descriptor.transform,sizeof(float)*16);
+    auto target=descriptor.target;
     if(target>=static_cast<std::uint32_t>(RE::RENDER_TARGETS_DEPTHSTENCIL::kTOTAL))target=static_cast<std::uint32_t>(RE::RENDER_TARGETS_DEPTHSTENCIL::kSHADOWMAPS);
     auto* map=reinterpret_cast<ID3D11ShaderResourceView*>(renderer->GetDepthStencilData().depthStencils[target].depthSRV);
     if(!map) {why="no shadow map";return false;}
@@ -131,7 +137,7 @@ bool FirstCascade(ID3D11Device* device,ID3D11DepthStencilView*& depth,D3D11_VIEW
     if(resource) {resource->QueryInterface(__uuidof(ID3D11Texture2D),reinterpret_cast<void**>(&texture));resource->Release();}
     if(!texture) {why="the map is not a 2D texture";return false;}
     D3D11_TEXTURE2D_DESC source{};texture->GetDesc(&source);
-    const std::uint32_t slice=view.Texture2DArray.FirstArraySlice+descriptor.shadowmapIndex;
+    const std::uint32_t slice=view.Texture2DArray.FirstArraySlice+descriptor.slice;
     if(slice>=source.ArraySize||!(source.BindFlags&D3D11_BIND_DEPTH_STENCIL)) {texture->Release();why=fmt::format("slice {} of {} not drawable",slice,source.ArraySize);return false;}
     if(casterView&&(casterMap!=texture||casterSlice!=slice)) {casterView->Release();casterView=nullptr;}
     if(!casterView) {

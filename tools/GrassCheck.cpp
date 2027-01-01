@@ -1,4 +1,5 @@
 // SPDX-License-Identifier: GPL-3.0-only
+#include "Stereo.h"
 #include "GrassWorld.h"
 #include "GrassPipeline.h"
 #include "SimulationClock.h"
@@ -953,7 +954,51 @@ void CheckWetness() {
     const Constants c;Require(c.gloss[0]==1&&c.gloss[2]==0&&c.rounding[0]==1&&c.rounding[2]==1&&c.rounding[3]==1,"by default the shine is on, the grass dry, the blades as round as before and the colours as designed");
     std::cout<<"Wetness: soaks, dries, caps, restarts: PASS\n";
 }
+void CheckStereo() {
+    const float yaw=0.7f,pitch=-0.3f;
+    const float right[3]{std::cos(yaw),-std::sin(yaw),0},ahead[3]{std::sin(yaw)*std::cos(pitch),std::cos(yaw)*std::cos(pitch),std::sin(pitch)};
+    const float up[3]{right[1]*ahead[2]-right[2]*ahead[1],right[2]*ahead[0]-right[0]*ahead[2],right[0]*ahead[1]-right[1]*ahead[0]};
+    auto eye=[&](float side,Vec3 adjust) {
+        View v;v.adjust=adjust;v.previousAdjust=adjust;
+        const float at[3]{1000+side*2.2f*right[0]-adjust.x,2000+side*2.2f*right[1]-adjust.y,300+side*2.2f*right[2]-adjust.z};
+        for(int r=0;r<3;++r) {v.view[r*4]=right[r];v.view[r*4+1]=up[r];v.view[r*4+2]=ahead[r];}
+        for(int c=0;c<3;++c)v.view[12+c]=-(at[0]*v.view[c]+at[1]*v.view[4+c]+at[2]*v.view[8+c]);
+        v.view[15]=1;
+        const float left=side<0?-1.2f:-0.9f,rightTan=side<0?0.9f:1.2f,top=1.1f,bottom=-1.3f,nearZ=10,farZ=400000;
+        auto& p=v.projection;p[0]=2/(rightTan-left);p[8]=-(rightTan+left)/(rightTan-left);p[5]=2/(top-bottom);p[9]=-(top+bottom)/(top-bottom);
+        p[10]=-nearZ/(farZ-nearZ);p[14]=nearZ*farZ/(farZ-nearZ);p[11]=1;
+        for(int r=0;r<4;++r)for(int c=0;c<4;++c)for(int k=0;k<4;++k)v.viewProjNow[r*4+c]+=v.view[r*4+k]*p[k*4+c];
+        v.viewProjPrev=v.viewProjNow;
+        return v;
+    };
+    auto clip=[](const View& v,Vec3 world,float out[4]) {
+        const float p[4]{world.x-v.adjust.x,world.y-v.adjust.y,world.z-v.adjust.z,1};float seen[4]{};
+        for(int c=0;c<4;++c)for(int r=0;r<4;++r)seen[c]+=p[r]*v.view[r*4+c];
+        for(int c=0;c<4;++c) {out[c]=0;for(int r=0;r<4;++r)out[c]+=seen[r]*v.projection[r*4+c];}
+    };
+    auto inside=[&](const View& v,Vec3 world) {float c[4];clip(v,world,c);return c[3]>0&&std::abs(c[0])<=c[3]&&std::abs(c[1])<=c[3]&&c[2]>=0&&c[2]<=c[3];};
+    const View left=eye(-1,{990,1990,290});View other=eye(1,{1003,2005,296});
+    const View apart=other;
+    Stereo::ShareAdjust(other,left);
+    Require(other.adjust.x==left.adjust.x&&other.adjust.z==left.adjust.z,"the right eye takes the left eye's adjust");
+    View both;Require(Stereo::Combine(left,other,both),"two eyes combine into one view");
+    Require(std::abs(both.position.x-1000)<0.01f&&std::abs(both.position.y-2000)<0.01f&&std::abs(both.position.z-300)<0.01f,"the combined view is placed between the eyes");
+    std::uint32_t seed=12345;auto random=[&]{seed=seed*1664525u+1013904223u;return static_cast<float>(seed>>8)/16777216.0f;};
+    unsigned seen=0,either=0;
+    for(int i=0;i<200000;++i) {
+        const float reach=i%2?60.0f:30000.0f;
+        const Vec3 p{1000+(random()*2-1)*reach,2000+(random()*2-1)*reach,300+(random()*2-1)*reach*0.5f};
+        float a[4],b[4];clip(apart,p,a);clip(other,p,b);
+        for(int c=0;c<4;++c)Require(std::abs(a[c]-b[c])<=0.002f*(1+std::abs(a[c])),"sharing an adjust leaves the right eye's picture unchanged");
+        const bool l=inside(left,p),r=inside(other,p);
+        if(l||r) {++either;Require(inside(both,p),"everything either eye sees is inside the combined view");}
+        if(inside(both,p))++seen;
+    }
+    Require(either>20000&&seen<either*1.6,"the combined view is not much wider than the two eyes");
+    std::cout<<"Stereo: one combined view holds both eyes ("<<either<<" points seen by an eye, "<<seen<<" by the combined view): PASS\n";
+}
 void CheckCore() {
+    CheckStereo();
     CheckEnbSafe();
     CheckSpecies();
     CheckPlants();
@@ -1715,6 +1760,42 @@ void CheckGPU() {
         appearance.form[0]=1;appearance.form[1]=10;appearance.form[2]=1;appearance.form[3]=3.14159f;appearance.variation[0]=1;
         Require(render(false,4,false)==render(true,4,false),"conservative clump culling must hold for the look's extreme form");
         std::cout<<"Clump raster: off-screen anchors with visible bent blades and pixel-identical coarse/fine draws at scale 1/4: PASS\n";
+    }
+    {
+        const D3D11_VIEWPORT halves[2]{{0,0,width/2.0f,static_cast<float>(height),0,1},{width/2.0f,0,width/2.0f,static_cast<float>(height),0,1}};
+        View eyes[2]{view,view};Constants eyeConstants[2]{constants,constants};
+        for(int e=0;e<2;++e) {
+            std::memcpy(eyes[e].view.data(),constants.view,64);std::memcpy(eyes[e].projection.data(),constants.projection,64);
+            eyes[e].view[12]+=e?-2.2f:2.2f;eyes[e].projection[8]=e?0.12f:-0.12f;eyes[e].cull=true;
+        }
+        View both;Require(Stereo::Combine(eyes[0],eyes[1],both),"the two test eyes combine");
+        for(int e=0;e<2;++e) {
+            eyes[e].position=both.position;
+            std::memcpy(eyeConstants[e].view,eyes[e].view.data(),64);std::memcpy(eyeConstants[e].projection,eyes[e].projection.data(),64);
+        }
+        auto alone=[&](int e) {
+            Pipeline temporary;Require(temporary.Create(device.Get(),generatedLimits.maxBlades,error),error);
+            context->ClearRenderTargetView(rtv.Get(),clear);context->ClearDepthStencilView(dsv.Get(),D3D11_CLEAR_DEPTH,1,0);
+            Require(temporary.DrawGenerated(context.Get(),rtv.Get(),dsv.Get(),naturalPreview,eyes[e],eyeConstants[e],false,error,DrawPass::Full,&halves[e]),error);return imageBytes();
+        };
+        const auto leftAlone=alone(0),rightAlone=alone(1);
+        Pipeline pair;Require(pair.Create(device.Get(),generatedLimits.maxBlades,error),error);
+        context->ClearRenderTargetView(rtv.Get(),clear);context->ClearDepthStencilView(dsv.Get(),D3D11_CLEAR_DEPTH,1,0);
+        Require(pair.DrawGenerated(context.Get(),rtv.Get(),dsv.Get(),naturalPreview,both,eyeConstants[0],false,error,DrawPass::Full,&halves[0]),error);
+        Require(pair.DrawAgain(context.Get(),rtv.Get(),dsv.Get(),both,eyeConstants[1],false,error,DrawPass::Full,&halves[1]),error);
+        const auto together=imageBytes();
+        unsigned drawn[2]{},wrong[2]{},spilled=0,differ=0;
+        for(unsigned y=0;y<height;++y)for(unsigned x=0;x<width;++x) {
+            const unsigned p=(y*width+x)*4;const int e=x>=width/2;const auto& single=e?rightAlone:leftAlone;const auto& other=e?leftAlone:rightAlone;
+            drawn[e]+=single[p]||single[p+1]||single[p+2];spilled+=other[p]||other[p+1]||other[p+2];
+            wrong[e]+=together[p]!=single[p]||together[p+1]!=single[p+1]||together[p+2]!=single[p+2];
+            const unsigned q=(y*width+(x+width/2)%width)*4;differ+=e==0&&(leftAlone[p]!=rightAlone[q]||leftAlone[p+1]!=rightAlone[q+1]);
+        }
+        Require(drawn[0]>500&&drawn[1]>500,"each eye draws grass in its own half");
+        Require(spilled==0,"no eye draws into the other eye's half");
+        Require(differ>100,"the two eyes see different pictures");
+        Require(wrong[0]==0&&wrong[1]==0,"both eyes drawn from one selection match each eye drawn alone ("+std::to_string(wrong[0])+" / "+std::to_string(wrong[1])+" pixels differ)");
+        std::cout<<"Two eyes: one selection from the combined view, "<<drawn[0]<<" / "<<drawn[1]<<" pixels, each half identical to that eye drawn alone: PASS\n";
     }
     std::cout<<(testDriver==D3D_DRIVER_TYPE_WARP?"WARP":"Hardware")<<": production shaders / four LODs / forward+reverse depth / state / alpha / indirect resident placement / async telemetry: PASS ("<<covered<<" reference pixels)\nPreview: "<<NMN_TEST_OUTPUT<<'\n';
 }

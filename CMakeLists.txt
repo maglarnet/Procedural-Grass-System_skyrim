@@ -1,5 +1,5 @@
 cmake_minimum_required(VERSION 3.24)
-project(NMN_GrassSystem VERSION 1.0.1 LANGUAGES CXX)
+project(NMN_GrassSystem VERSION 1.0.2 LANGUAGES CXX)
 set(CMAKE_CXX_STANDARD 23)
 set(CMAKE_MSVC_RUNTIME_LIBRARY "MultiThreaded$<$<CONFIG:Debug>:Debug>DLL")
 option(NMN_BUILD_PLUGIN "Build the SKSE DLL (needs extern/CommonLibSSE-NG and the vcpkg toolchain)" ON)
@@ -23,7 +23,7 @@ target_compile_definitions(NMN_GrassGPU PUBLIC NOMINMAX WIN32_LEAN_AND_MEAN PRIV
 target_link_libraries(NMN_GrassGPU PUBLIC d3d11 d3dcompiler dxguid bcrypt version)
 
 if(NMN_BUILD_PLUGIN)
-  # VR is compiled in, but the plugin does not draw there yet and refuses to load.
+  # One DLL for SE, AE and VR.
   set(ENABLE_SKYRIM_SE ON CACHE BOOL "" FORCE)
   set(ENABLE_SKYRIM_AE ON CACHE BOOL "" FORCE)
   set(ENABLE_SKYRIM_VR ON CACHE BOOL "" FORCE)

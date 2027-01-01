@@ -56,12 +56,14 @@ public:
     bool Draw(ID3D11DeviceContext* context, ID3D11RenderTargetView* color, ID3D11DepthStencilView* depth,
         const Frame& frame, const Constants& constants, bool reversed, std::string& error);
     bool DrawGenerated(ID3D11DeviceContext* context,ID3D11RenderTargetView* color,ID3D11DepthStencilView* depth,
-        const World& world,const View& view,const Constants& constants,bool reversed,std::string& error,DrawPass pass=DrawPass::Full);
+        const World& world,const View& view,const Constants& constants,bool reversed,std::string& error,DrawPass pass=DrawPass::Full,const D3D11_VIEWPORT* viewport=nullptr);
     bool DrawSelected(ID3D11DeviceContext* context,ID3D11RenderTargetView* color,ID3D11DepthStencilView* depth,
         const View& view,const Constants& constants,bool reversed,std::string& error,const D3D11_VIEWPORT* viewport=nullptr);
     void StagePlacement(const Limits& limits,Snapshot&& snapshot,bool validated);
     bool DrawStaged(ID3D11DeviceContext* context,ID3D11RenderTargetView* color,ID3D11DepthStencilView* depth,
-        const View& view,const Constants& constants,bool reversed,std::string& error,DrawPass pass=DrawPass::Full);
+        const View& view,const Constants& constants,bool reversed,std::string& error,DrawPass pass=DrawPass::Full,const D3D11_VIEWPORT* viewport=nullptr);
+    bool DrawAgain(ID3D11DeviceContext* context,ID3D11RenderTargetView* color,ID3D11DepthStencilView* depth,
+        const View& view,const Constants& constants,bool reversed,std::string& error,DrawPass pass,const D3D11_VIEWPORT* viewport);
     void ClearPlacement();
     struct StagingReport {std::size_t bytes{};unsigned frames{};double totalMs{},worstMs{};bool completed{};};
     const StagingReport& Staging() const {return staging_;}
@@ -123,7 +125,7 @@ private:
     void UnbindPlantShadow(ID3D11DeviceContext* context);
     bool Ready(ID3D11DeviceContext* context,ID3D11RenderTargetView* color,ID3D11DepthStencilView* depth,const Limits& limits,std::string& error);
     bool RunAndDraw(ID3D11DeviceContext* context,ID3D11RenderTargetView* color,ID3D11DepthStencilView* depth,
-        const View& view,const Constants& input,bool reversed,std::string& error,DrawPass pass=DrawPass::Full,const D3D11_VIEWPORT* viewport=nullptr);
+        const View& view,const Constants& input,bool reversed,std::string& error,DrawPass pass=DrawPass::Full,const D3D11_VIEWPORT* viewport=nullptr,bool again=false);
     Microsoft::WRL::ComPtr<ID3D11VertexShader> vs_;
     Microsoft::WRL::ComPtr<ID3D11PixelShader> ps_,psSurface_;
     Microsoft::WRL::ComPtr<ID3D11Texture2D> flatSurface_;Microsoft::WRL::ComPtr<ID3D11ShaderResourceView> flatSurfaceSrv_;
