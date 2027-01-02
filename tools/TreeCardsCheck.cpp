@@ -1,6 +1,7 @@
 // SPDX-License-Identifier: GPL-3.0-only
 #include "TreeCards.h"
 #include "TreeCrowns.h"
+#include "ContextSpy.h"
 #include "Seasons.h"
 #include "GrassPipeline.h"
 #include <wrl/client.h>
@@ -232,6 +233,17 @@ void CheckViewsAndMips() {
         Require(stray==0,"the empty cell stays empty at level "+std::to_string(m));
     }
 }
+// D3D11 rejects the shadow SRV while the same texture is bound as the game's depth target.
+struct BoundMap {
+    ComPtr<ID3D11ShaderResourceView> view;ComPtr<ID3D11DepthStencilView> target;
+    BoundMap(ID3D11Device* device,ID3D11DeviceContext* context) {
+        D3D11_TEXTURE2D_DESC desc{};desc.Width=desc.Height=32;desc.MipLevels=desc.ArraySize=1;desc.Format=DXGI_FORMAT_R32_TYPELESS;desc.SampleDesc.Count=1;desc.BindFlags=D3D11_BIND_SHADER_RESOURCE|D3D11_BIND_DEPTH_STENCIL;
+        ComPtr<ID3D11Texture2D> texture;HR(device->CreateTexture2D(&desc,nullptr,&texture));
+        D3D11_SHADER_RESOURCE_VIEW_DESC srv{};srv.Format=DXGI_FORMAT_R32_FLOAT;srv.ViewDimension=D3D11_SRV_DIMENSION_TEXTURE2DARRAY;srv.Texture2DArray.MipLevels=srv.Texture2DArray.ArraySize=1;HR(device->CreateShaderResourceView(texture.Get(),&srv,&view));
+        D3D11_DEPTH_STENCIL_VIEW_DESC dsv{};dsv.Format=DXGI_FORMAT_D32_FLOAT;dsv.ViewDimension=D3D11_DSV_DIMENSION_TEXTURE2DARRAY;dsv.Texture2DArray.ArraySize=1;HR(device->CreateDepthStencilView(texture.Get(),&dsv,&target));
+        context->ClearDepthStencilView(target.Get(),D3D11_CLEAR_DEPTH,1,0);
+    }
+};
 void CheckDraw(D3D_DRIVER_TYPE driver) {
     ComPtr<ID3D11Device> device;ComPtr<ID3D11DeviceContext> context;
     HR(D3D11CreateDevice(nullptr,driver,nullptr,0,nullptr,0,D3D11_SDK_VERSION,&device,nullptr,&context));
@@ -378,12 +390,15 @@ void CheckDraw(D3D_DRIVER_TYPE driver) {
     light.crown=0;light.translucency=0;
     CardShadow shadow;shadow.proj[0][0]=1/4000.0f;shadow.proj[0][12]=0.25f;shadow.proj[0][5]=1/4000.0f;shadow.proj[0][13]=0.5f;shadow.proj[0][10]=-1/4000.0f;shadow.proj[0][14]=0.5f;shadow.proj[0][15]=1;
     shadow.texel[0]=1;shadow.texel[3]=1;std::copy_n(constants.lightDirection,3,shadow.light);shadow.light[3]=1;shadow.ends[0]=5000;shadow.reach=5250;
-    auto shaded=[&](ID3D11ShaderResourceView* map,float end) {
+    auto shaded=[&](ID3D11ShaderResourceView* map,float end,ID3D11DepthStencilView* bound=nullptr) {
         shadow.map=map;shadow.ends[0]=end;shadow.reach=end*1.05f;
         const float clear[4]{};context->ClearRenderTargetView(rtv.Get(),clear);context->ClearDepthStencilView(dsv.Get(),D3D11_CLEAR_DEPTH,1,0);
         CardInstance tree;tree.place[0]=1000;
         Require(renderer.SetInstances(device.Get(),std::span<const CardInstance>(&tree,1),error),"the shaded tree uploads: "+error);
+        context->OMSetRenderTargets(0,nullptr,bound);
         Require(renderer.Draw(context.Get(),rtv.Get(),nullptr,dsv.Get(),constants,light,still,nowhere,DepthWay{},error,&viewport,false,&shadow),"the shaded tree draws: "+error);
+        Require(ContextSpy(context.Get()).HasDepthTarget(bound),"the tree restores the game's depth target");
+        context->OMSetRenderTargets(0,nullptr,nullptr);
         context->CopyResource(read.Get(),target.Get());
         D3D11_MAPPED_SUBRESOURCE m{};HR(context->Map(read.Get(),0,D3D11_MAP_READ,0,&m));
         const int green=static_cast<const std::uint8_t*>(m.pData)[64*m.RowPitch+64*4+1];
@@ -393,6 +408,9 @@ void CheckDraw(D3D_DRIVER_TYPE driver) {
     const int inShade=shaded(blocked.Get(),5000),inSun=shaded(open.Get(),5000),pastShadows=shaded(blocked.Get(),500),noShadow=lit(64);
     Require(inSun>inShade+40&&std::abs(inSun-noShadow)<=2&&std::abs(pastShadows-noShadow)<=2,"the game's sun shadows: in shade "+std::to_string(inShade)+", in the sun "+
         std::to_string(inSun)+", past the cascade "+std::to_string(pastShadows)+", none given "+std::to_string(noShadow));
+    const BoundMap game(device.Get(),context.Get());const int fromGame=shaded(game.view.Get(),5000),stillBound=shaded(game.view.Get(),5000,game.target.Get());
+    Require(fromGame==inSun&&stillBound==inSun,"the game's own map is read though it is still bound for drawing ("+std::to_string(stillBound)+", "+std::to_string(fromGame)+" when it is not)");
+    std::cout<<"Tree cards: render targets before shadow SRV, game DSV restored: PASS\n";
     std::copy_n(sunDirection,4,constants.lightDirection);light.sun[0]=light.sun[1]=light.sun[2]=0;light.crown=0.6f;light.translucency=0.6f;
     {
         CardImage deep=card;
@@ -926,6 +944,21 @@ void CheckCrownDraw(D3D_DRIVER_TYPE driver) {
         Require(behindOff[1]>behindOn[1]+20&&behindOn[1]>0,"the crown's own shade: the sun behind the tree, its card's leaves shade it ("+text(behindOn)+" against "+text(behindOff)+" without)");
         Require(std::abs(frontOn[1]-frontOff[1])<=2&&frontOn[1]>behindOn[1]+20,"the crown's own shade: the sun on the camera's side, lit ("+text(frontOn)+" against "+text(frontOff)+" without)");
         Require(std::abs(bare[1]-behindOff[1])<=2,"the crown's own shade: none without the cards' sets ("+text(bare)+")");
+        const BoundMap game(device.Get(),context.Get());
+        auto mapped=[&](ID3D11ShaderResourceView* map,ID3D11DepthStencilView* bound) {
+            Constants c=constants;c.lightDirection[0]=-0.7071f;c.lightDirection[1]=0;c.lightDirection[2]=0.7071f;sunny.selfShadow=0;
+            CardShadow shadow;shadow.map=map;shadow.proj[0][0]=shadow.proj[0][5]=1/4000.0f;shadow.proj[0][12]=0.25f;shadow.proj[0][13]=shadow.proj[0][14]=0.5f;shadow.proj[0][10]=-1/4000.0f;shadow.proj[0][15]=1;
+            shadow.texel[0]=shadow.texel[3]=1;std::copy_n(c.lightDirection,3,shadow.light);shadow.light[3]=1;shadow.ends[0]=5000;shadow.reach=5250;
+            clear();context->OMSetRenderTargets(0,nullptr,bound);
+            Require(shade.Draw(context.Get(),rtv.Get(),nullptr,dsv.Get(),c,sunny,still,nowhere,DepthWay{},range,error,&viewport,false,&shadow),"the crown under the game's map draws: "+error);
+            Require(ContextSpy(context.Get()).HasDepthTarget(bound),"the crown restores the game's depth target");
+            context->OMSetRenderTargets(0,nullptr,nullptr);
+            return pixel(64,64);
+        };
+        const auto open=mapped(game.view.Get(),nullptr),stillBound=mapped(game.view.Get(),game.target.Get());
+        context->ClearDepthStencilView(game.target.Get(),D3D11_CLEAR_DEPTH,0,0);const auto closed=mapped(game.view.Get(),nullptr);
+        Require(open[1]>closed[1]+20&&stillBound==open,"the crown reads the game's own map though it is still bound for drawing ("+text(stillBound)+", "+text(open)+" when it is not, "+text(closed)+" in shade)");
+        std::cout<<"Tree crowns: render targets before shadow SRV, game DSV restored: PASS\n";
     }
     {
         CardMesh leaf;CrownSquare(leaf,0,0,200,200,false);

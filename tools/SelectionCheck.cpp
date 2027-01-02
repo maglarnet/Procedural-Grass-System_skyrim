@@ -5,6 +5,7 @@
 #include "MarksGpu.h"
 #include "BloodGpu.h"
 #include "StateGuard.h"
+#include "ContextSpy.h"
 #include "GrassWind.h"
 #include "GroundPatch.h"
 #include "PlantFile.h"
@@ -25,6 +26,26 @@ using Microsoft::WRL::ComPtr;
 namespace {
 void Require(bool condition,const std::string& message) {if(!condition)throw std::runtime_error(message);}
 void HR(HRESULT hr) {Require(SUCCEEDED(hr),"selection test HRESULT "+std::to_string(static_cast<unsigned>(hr)));}
+void CheckComputeSlots(ID3D11Device* device,ID3D11DeviceContext* context) {
+    constexpr UINT count=28;
+    D3D11_BUFFER_DESC desc{};desc.ByteWidth=count*4;desc.BindFlags=D3D11_BIND_SHADER_RESOURCE;
+    ComPtr<ID3D11Buffer> buffer;HR(device->CreateBuffer(&desc,nullptr,&buffer));
+    D3D11_SHADER_RESOURCE_VIEW_DESC srv{};srv.Format=DXGI_FORMAT_R32_UINT;srv.ViewDimension=D3D11_SRV_DIMENSION_BUFFER;srv.Buffer.NumElements=1;
+    ComPtr<ID3D11ShaderResourceView> views[count];
+    ID3D11ShaderResourceView* before[count]{},*empty[count]{};
+    for(UINT i=0;i<count;++i) {
+        srv.Buffer.FirstElement=i;HR(device->CreateShaderResourceView(buffer.Get(),&srv,&views[i]));before[i]=views[i].Get();
+    }
+    const ContextSpy spy(context);
+    context->CSSetShaderResources(0,count,before);
+    {
+        StateGuard guard(context);context->CSSetShaderResources(0,count,empty);
+        for(UINT i=0;i<count;++i)Require(spy.HasComputeSrv(i,nullptr),"cleared compute SRV t"+std::to_string(i));
+    }
+    for(UINT i=0;i<count;++i)Require(spy.HasComputeSrv(i,before[i]),"StateGuard restores compute SRV t"+std::to_string(i));
+    context->CSSetShaderResources(0,count,empty);
+    std::cout<<"StateGuard: all 28 compute SRVs restored (t0..t27): PASS\n";
+}
 template<class T> std::vector<T> Read(ID3D11Device* device,ID3D11DeviceContext* context,ID3D11Buffer* source,unsigned count) {
     if(!count)return {};
     D3D11_BUFFER_DESC desc{};desc.ByteWidth=count*sizeof(T);desc.Usage=D3D11_USAGE_STAGING;desc.CPUAccessFlags=D3D11_CPU_ACCESS_READ;
@@ -1071,6 +1092,7 @@ void CheckFarObjects(ID3D11Device* device,ID3D11DeviceContext* context) {
 void CheckSelection(D3D_DRIVER_TYPE driver) {
     ComPtr<ID3D11Device> device;ComPtr<ID3D11DeviceContext> context;
     HR(D3D11CreateDevice(nullptr,driver,nullptr,0,nullptr,0,D3D11_SDK_VERSION,&device,nullptr,&context));
+    CheckComputeSlots(device.Get(),context.Get());
     Selection selection;Limits limits;limits.maxRoots=100000;limits.maxBlades=1048576;std::string error;
     Require(selection.Create(device.Get(),limits,error),error);
     {

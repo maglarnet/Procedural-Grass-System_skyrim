@@ -14,7 +14,7 @@ namespace NMN::Grass
 	public:
 		static constexpr UINT kSlots = 6;
 		static constexpr UINT kCsUavs = 8;
-		static constexpr UINT kCsSrvs = 11;
+		static constexpr UINT kCsSrvs = 28;
 		static constexpr UINT kVertexBuffers = 3;
 
 		explicit StateGuard(ID3D11DeviceContext* a_context) :

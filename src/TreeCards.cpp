@@ -681,12 +681,13 @@ bool TreeCardRenderer::Draw(ID3D11DeviceContext* context,ID3D11RenderTargetView*
     context->GSSetShader(nullptr,nullptr,0);context->HSSetShader(nullptr,nullptr,0);context->DSSetShader(nullptr,nullptr,0);
     ID3D11Buffer* buffers[2]{frame_.Get(),draw_.Get()};context->VSSetConstantBuffers(0,2,buffers);context->PSSetConstantBuffers(0,2,buffers);
     ID3D11ShaderResourceView* vertexViews[2]{nullptr,shapesView_.Get()};context->VSSetShaderResources(0,2,vertexViews);
-    ID3D11ShaderResourceView* pixelViews[3]{nullptr,nullptr,shaded?shadow->map:nullptr};context->PSSetShaderResources(0,3,pixelViews);
     ID3D11SamplerState* samplers[2]{sampler_.Get(),shadowSampler_.Get()};context->PSSetSamplers(0,2,samplers);
     auto issue=[&](bool withColour) {
         draw[3]=withColour?0.0f:1.0f;
         ID3D11RenderTargetView* targets[2]{color,motion};
         context->OMSetRenderTargets(withColour?(motion?2:1):0,withColour?targets:nullptr,depth);
+        // The game may still have the shadow map bound as its depth target until we bind ours.
+        ID3D11ShaderResourceView* pixelViews[3]{nullptr,nullptr,shaded?shadow->map:nullptr};context->PSSetShaderResources(0,3,pixelViews);
         context->OMSetDepthStencilState((withColour?depthRead_:depth_)[way.tests?1:0].Get(),0);
         auto& timer=timers_[nextTimer_];
         const bool timed=timer.disjoint&&!timer.pending;
