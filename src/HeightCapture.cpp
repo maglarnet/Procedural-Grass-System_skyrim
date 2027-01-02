@@ -206,7 +206,16 @@ void HeightCapture::Collect(ID3D11DeviceContext* context,std::vector<CaptureResu
         worstMapMs_=std::max(worstMapMs_,std::chrono::duration<double,std::milli>(std::chrono::steady_clock::now()-started).count());
         lastMap_=static_cast<long>(hr);
         if(hr==DXGI_ERROR_WAS_STILL_DRAWING)continue;
-        if(FAILED(hr)) {++failedMaps_;s.reserved=s.copied=false;continue;}
+        auto drop=[&](HRESULT why) {++failedMaps_;lastFailure_=static_cast<long>(why);s.reserved=s.copied=false;};
+        if(FAILED(hr)) {drop(hr);continue;}
+        // Both copies are read together or not at all: a rule map still being written leaves the slot for a later frame instead of making the game wait for the GPU,
+        // and one that cannot be read drops the capture. Without its rules a cell would grow grass where they forbid it; it keeps what it had and is captured again.
+        D3D11_MAPPED_SUBRESOURCE rules{};const auto rulesHr=context->Map(s.rules.Get(),0,D3D11_MAP_READ,D3D11_MAP_FLAG_DO_NOT_WAIT,&rules);
+        if(FAILED(rulesHr)) {
+            context->Unmap(s.texture.Get(),0);lastMap_=static_cast<long>(rulesHr);
+            if(rulesHr!=DXGI_ERROR_WAS_STILL_DRAWING)drop(rulesHr);
+            continue;
+        }
         const auto reading=std::chrono::steady_clock::now();
         constexpr std::size_t texels=static_cast<std::size_t>(kSize)*kSize;
         CaptureResult result{s.cellX,s.cellY,{}};
@@ -219,12 +228,10 @@ void HeightCapture::Collect(ID3D11DeviceContext* context,std::vector<CaptureResu
         worstReadMs_=std::max(worstReadMs_,std::chrono::duration<double,std::milli>(converting-reading).count());
         for(auto& v:result.tops)v=v<kCleared*0.5f?SceneTops::kEmpty:v;
         worstConvertMs_=std::max(worstConvertMs_,std::chrono::duration<double,std::milli>(std::chrono::steady_clock::now()-converting).count());
-        result.rules.assign(texels,0);
-        if(D3D11_MAPPED_SUBRESOURCE rules{};SUCCEEDED(context->Map(s.rules.Get(),0,D3D11_MAP_READ,0,&rules))) {
-            for(unsigned row=0;row<kSize;++row)
-                std::memcpy(result.rules.data()+static_cast<std::size_t>(row)*kSize,static_cast<const std::uint8_t*>(rules.pData)+static_cast<std::size_t>(row)*rules.RowPitch,kSize);
-            context->Unmap(s.rules.Get(),0);
-        }
+        result.rules.resize(texels);
+        for(unsigned row=0;row<kSize;++row)
+            std::memcpy(result.rules.data()+static_cast<std::size_t>(row)*kSize,static_cast<const std::uint8_t*>(rules.pData)+static_cast<std::size_t>(row)*rules.RowPitch,kSize);
+        context->Unmap(s.rules.Get(),0);
         s.reserved=s.copied=false;out.push_back(std::move(result));
     }
 }

@@ -1,5 +1,6 @@
 // SPDX-License-Identifier: GPL-3.0-only
 #include "GrassTelemetry.h"
+#include <algorithm>
 #include <cstring>
 #include <string>
 namespace NMN::Grass {
@@ -40,11 +41,14 @@ void Telemetry::Poll(ID3D11DeviceContext* context) {
         const auto mappedResult=context->Map(slot.staging.Get(),0,D3D11_MAP_READ,D3D11_MAP_FLAG_DO_NOT_WAIT,&mapped);
         if(mappedResult==DXGI_ERROR_WAS_STILL_DRAWING)continue;
         if(SUCCEEDED(mappedResult)) {
-            if(!disjoint.Disjoint&&disjoint.Frequency&&start<=selection&&selection<=end&&slot.serial>latest_.serial) {
-                std::memcpy(&latest_.stats,mapped.pData,sizeof(SelectionStats));latest_.serial=slot.serial;
-                latest_.passedSamples=passed;
-                latest_.selectionMs=1000.0*static_cast<double>(selection-start)/static_cast<double>(disjoint.Frequency);
-                latest_.drawMs=1000.0*static_cast<double>(end-selection)/static_cast<double>(disjoint.Frequency);
+            if(!disjoint.Disjoint&&disjoint.Frequency&&start<=selection&&selection<=end) {
+                times_.Answered(slot.frame,1000.0*static_cast<double>(end-start)/static_cast<double>(disjoint.Frequency));
+                if(slot.serial>latest_.serial) {
+                    std::memcpy(&latest_.stats,mapped.pData,sizeof(SelectionStats));latest_.serial=slot.serial;
+                    latest_.passedSamples=passed;
+                    latest_.selectionMs=1000.0*static_cast<double>(selection-start)/static_cast<double>(disjoint.Frequency);
+                    latest_.drawMs=1000.0*static_cast<double>(end-selection)/static_cast<double>(disjoint.Frequency);
+                }
             }
             context->Unmap(slot.staging.Get(),0);
         }
@@ -52,9 +56,10 @@ void Telemetry::Poll(ID3D11DeviceContext* context) {
     }
 }
 void Telemetry::Begin(ID3D11DeviceContext* context) {
-    active_=-1;if(!enabled_)return;
+    active_=-1;if(frame_%every_)return;
+    times_.Asked(frame_);if(!enabled_)return; // a frame that cannot be timed stays without an answer, and is not taken for one the pass did not run in
     for(unsigned i=0;i<slots_.size();++i)if(!slots_[i].pending) {
-        active_=static_cast<int>(i);auto& slot=slots_[i];slot.serial=++serial_;
+        active_=static_cast<int>(i);auto& slot=slots_[i];slot.serial=++serial_;slot.frame=frame_;
         context->Begin(slot.disjoint.Get());context->End(slot.start.Get());break;
     }
 }
@@ -63,5 +68,36 @@ void Telemetry::End(ID3D11DeviceContext* context,ID3D11Buffer* stats) {
     if(active_<0)return;
     auto& slot=slots_[active_];if(occlusion_)context->End(slot.occlusion.Get());context->End(slot.end.Get());context->CopyResource(slot.staging.Get(),stats);
     context->End(slot.ready.Get());context->End(slot.disjoint.Get());slot.pending=true;active_=-1;
+}
+void GpuTimer::Create(ID3D11Device* device,const char* name) {
+    *this=GpuTimer{};
+    for(auto& slot:slots_) {
+        const D3D11_QUERY_DESC disjoint{D3D11_QUERY_TIMESTAMP_DISJOINT,0},stamp{D3D11_QUERY_TIMESTAMP,0};
+        if(FAILED(device->CreateQuery(&disjoint,&slot.disjoint))||FAILED(device->CreateQuery(&stamp,&slot.begin))||FAILED(device->CreateQuery(&stamp,&slot.end)))return;
+        Name(slot.disjoint.Get(),name+std::string(".Disjoint"));Name(slot.begin.Get(),name+std::string(".Begin"));Name(slot.end.Get(),name+std::string(".End"));
+    }
+    enabled_=true;
+}
+void GpuTimer::Begin(ID3D11DeviceContext* context) {
+    active_=-1;
+    for(auto& slot:slots_) {
+        if(!slot.pending)continue;
+        D3D11_QUERY_DATA_TIMESTAMP_DISJOINT clock{};UINT64 begin{},end{};
+        if(context->GetData(slot.disjoint.Get(),&clock,sizeof(clock),D3D11_ASYNC_GETDATA_DONOTFLUSH)!=S_OK||context->GetData(slot.begin.Get(),&begin,sizeof(begin),D3D11_ASYNC_GETDATA_DONOTFLUSH)!=S_OK||
+           context->GetData(slot.end.Get(),&end,sizeof(end),D3D11_ASYNC_GETDATA_DONOTFLUSH)!=S_OK)continue;
+        slot.pending=false;
+        if(clock.Disjoint||!clock.Frequency||end<begin)continue;
+        timing_.latest=static_cast<double>(end-begin)*1000.0/static_cast<double>(clock.Frequency);
+        timing_.ms+=timing_.latest;timing_.worst=std::max(timing_.worst,timing_.latest);++timing_.samples;times_.Answered(slot.frame,timing_.latest);
+    }
+    if(frame_%every_)return;
+    times_.Asked(frame_);if(!enabled_)return;
+    for(std::size_t i=0;i<slots_.size();++i)if(!slots_[i].pending) {
+        active_=static_cast<int>(i);slots_[i].frame=frame_;context->Begin(slots_[i].disjoint.Get());context->End(slots_[i].begin.Get());break;
+    }
+}
+void GpuTimer::End(ID3D11DeviceContext* context) {
+    if(active_<0)return;
+    auto& slot=slots_[static_cast<std::size_t>(active_)];context->End(slot.end.Get());context->End(slot.disjoint.Get());slot.pending=true;active_=-1;
 }
 }

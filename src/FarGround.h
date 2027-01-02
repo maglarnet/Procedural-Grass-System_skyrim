@@ -3,6 +3,7 @@
 #include "FarGroundMap.h"
 #include "GrassPipeline.h"
 #include "GrassSpecies.h"
+#include "GrassTelemetry.h"
 #include <span>
 #include <d3d11.h>
 #include <wrl/client.h>
@@ -40,6 +41,12 @@ public:
     struct Upload {unsigned frames{};double totalMs{},worstMs{};bool completed{};};
     const Upload& LastUpload() const {return upload_;}
     void TakeUpload() {upload_.completed=false;}
+    void SetTelemetryInterval(unsigned frames) {groundTimer_.SetInterval(frames);tuftTimer_.SetInterval(frames);}
+    void SetFrame(std::uint32_t frame) {groundTimer_.SetFrame(frame);tuftTimer_.SetFrame(frame);}
+    const FrameTimes& GroundTimes() const {return groundTimer_.Times();}
+    const FrameTimes& TuftTimes() const {return tuftTimer_.Times();}
+    const GpuTiming& GroundTiming() const {return groundTimer_.Timing();}
+    const GpuTiming& TuftTiming() const {return tuftTimer_.Timing();}
 private:
     bool DrawTufts(ID3D11DeviceContext* context,ID3D11RenderTargetView* color,ID3D11ShaderResourceView* depth,const D3D11_TEXTURE2D_DESC& target,const View& view,const float viewProjection[16],std::string& error);
     Microsoft::WRL::ComPtr<ID3D11Texture2D> maps_[2],mixMaps_[2];
@@ -75,6 +82,7 @@ private:
     unsigned depthWidth_{},depthHeight_{},tuftTiles_{},tuftsDrawn_{};
     float windA_[4]{},windB_[4]{},frontsA_[4]{0,1,0,1},frontsB_[4]{};
     Upload upload_;
+    GpuTimer groundTimer_,tuftTimer_;
 };
 bool InvertMatrix(const float m[16],float out[16]);
 }

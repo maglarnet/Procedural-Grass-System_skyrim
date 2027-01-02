@@ -12,11 +12,12 @@ namespace NMN::Grass::SunShadow {
 namespace {
 std::mutex lock;Status last;std::atomic<bool> hooked{false};
 struct Captured {
-    bool valid{};std::uint32_t count{},width{},age{};
+    bool valid{};std::uint32_t count{},width{},age{};ShadowCopy copied{ShadowCopy::All};
     float world[kShadowCascades][16]{};float ends[kShadowCascades]{};
     std::string off{"the game has drawn no shadow maps yet"};
 };
 Captured captured;std::uint64_t captures=0,reads=0;
+ID3D11ShaderResourceView* gameView=nullptr;
 ID3D11Texture2D* copy=nullptr;ID3D11ShaderResourceView* copyView=nullptr;D3D11_TEXTURE2D_DESC copyDesc{};DXGI_FORMAT copyViewFormat=DXGI_FORMAT_UNKNOWN;
 ID3D11DepthStencilView* casterView=nullptr;ID3D11Resource* casterMap=nullptr;std::uint32_t casterSlice=~0u;
 DXGI_FORMAT DepthFormat(DXGI_FORMAT f) {
@@ -59,8 +60,9 @@ Cascade CascadeAt(RE::BSShadowDirectionalLight* sun,std::uint32_t i) {
     return REL::Module::IsVR()?read(sun->GetVRRuntimeData().shadowmapDescriptors[i]):read(sun->GetRuntimeData().shadowmapDescriptors[i]);
 }
 void NoteHook(bool installed) {hooked.store(installed,std::memory_order_relaxed);}
-void Capture(ID3D11Device* device,ID3D11DeviceContext* context) {
+void Capture(ID3D11Device* device,ID3D11DeviceContext* context,bool casters,bool otherReaders) {
     auto& c=captured;c.valid=false;
+    if(gameView) {gameView->Release();gameView=nullptr;}
     if(!device||!context) {c.off="no device";return;}
     auto& state=RE::BSShaderManager::State::GetSingleton();
     auto* scene=state.shadowSceneNode[0];
@@ -95,20 +97,27 @@ void Capture(ID3D11Device* device,ID3D11DeviceContext* context) {
         const auto slice=view.Texture2DArray.FirstArraySlice+slices[i];
         if(slice>=source.ArraySize) {texture->Release();c.off=fmt::format("cascade {}'s slice {} is past the map's {}",i,slice,source.ArraySize);return;}
     }
-    D3D11_TEXTURE2D_DESC desc=source;desc.ArraySize=count;desc.MipLevels=1;desc.Usage=D3D11_USAGE_DEFAULT;desc.BindFlags=D3D11_BIND_SHADER_RESOURCE;
+    c.copied=PlanShadowCopy({.casters=casters,.otherReaders=otherReaders,.viewSlices=view.Texture2DArray.ArraySize},std::span(slices,count));
+    if(c.copied!=ShadowCopy::All) {gameView=map;gameView->AddRef();}
+    if(c.copied==ShadowCopy::None) {
+        ReleaseCopy();texture->Release();
+        c.count=count;c.width=source.Width;c.age=0;c.valid=true;c.off.clear();++captures;return;
+    }
+    const std::uint32_t kept=c.copied==ShadowCopy::First?1:count;
+    D3D11_TEXTURE2D_DESC desc=source;desc.ArraySize=kept;desc.MipLevels=1;desc.Usage=D3D11_USAGE_DEFAULT;desc.BindFlags=D3D11_BIND_SHADER_RESOURCE;
     desc.CPUAccessFlags=0;desc.MiscFlags=0;desc.SampleDesc={1,0};
     const bool same=copy&&copyView&&copyDesc.Width==desc.Width&&copyDesc.Height==desc.Height&&copyDesc.Format==desc.Format&&copyDesc.ArraySize==desc.ArraySize&&copyViewFormat==view.Format;
     if(!same) {
         ReleaseCopy();
         D3D11_SHADER_RESOURCE_VIEW_DESC copyViewDesc{};copyViewDesc.Format=view.Format;copyViewDesc.ViewDimension=D3D11_SRV_DIMENSION_TEXTURE2DARRAY;
-        copyViewDesc.Texture2DArray.MipLevels=1;copyViewDesc.Texture2DArray.ArraySize=count;
+        copyViewDesc.Texture2DArray.MipLevels=1;copyViewDesc.Texture2DArray.ArraySize=kept;
         if(FAILED(device->CreateTexture2D(&desc,nullptr,&copy))||!copy||FAILED(device->CreateShaderResourceView(copy,&copyViewDesc,&copyView))||!copyView) {
             ReleaseCopy();texture->Release();
             c.off=fmt::format("no copy of the map could be made (format {}, view {})",static_cast<int>(source.Format),static_cast<int>(view.Format));return;
         }
         copyDesc=desc;copyViewFormat=view.Format;
     }
-    for(std::uint32_t i=0;i<count;++i) {
+    for(std::uint32_t i=0;i<kept;++i) {
         const auto slice=view.Texture2DArray.FirstArraySlice+slices[i];
         context->CopySubresourceRegion(copy,D3D11CalcSubresource(0,i,1),0,0,0,texture,D3D11CalcSubresource(view.Texture2DArray.MostDetailedMip,slice,source.MipLevels),nullptr);
     }
@@ -169,23 +178,26 @@ void Fill(const float adjust[3],const float toSun[3],float strength,ShadowFrame&
     frame.reach=reach>0?reach*1.05f:0.0f;
 }
 }
-ID3D11ShaderResourceView* Read(const float adjust[3],const float toSun[3],float strength,ShadowFrame& frame) {
+ID3D11ShaderResourceView* Read(const float adjust[3],const float toSun[3],float strength,ShadowFrame& frame,ID3D11ShaderResourceView*& rest) {
+    rest=nullptr;
     if(!(strength>0))return Off(frame,"off (NMN_ShadowStrength 0)");
     if(!hooked.load(std::memory_order_relaxed))return Off(frame,"the hook after the game's shadow maps is not installed (see the log's hook lines)");
     auto& c=captured;
     if(!c.valid)return Off(frame,c.off);
     if(c.age>=kMaxAge)return Off(frame,fmt::format("the game drew no shadow maps for the last {} frames",c.age));
     ++c.age;++reads;
-    Status status;status.on=true;status.cascades=c.count;status.mapSize=c.width;status.captures=captures;status.reads=reads;
+    Status status;status.on=true;status.cascades=c.count;status.mapSize=c.width;status.captures=captures;status.reads=reads;status.copied=c.copied;
     Fill(adjust,toSun,strength,frame,&status);
     Publish(std::move(status));
+    if(c.copied==ShadowCopy::None)return gameView;
+    if(c.copied==ShadowCopy::First)rest=gameView;
     return copyView;
 }
 ID3D11ShaderResourceView* Peek(const float adjust[3],const float toSun[3],float strength,ShadowFrame& frame) {
     const auto& c=captured;
-    if(!(strength>0)||!hooked.load(std::memory_order_relaxed)||!c.valid||c.age>=kMaxAge) {frame=ShadowFrame{};return nullptr;}
+    if(!(strength>0)||!hooked.load(std::memory_order_relaxed)||!c.valid||c.age>=kMaxAge||c.copied==ShadowCopy::First) {frame=ShadowFrame{};return nullptr;}
     Fill(adjust,toSun,strength,frame,nullptr);
-    return copyView;
+    return c.copied==ShadowCopy::None?gameView:copyView;
 }
 Status Last() {std::lock_guard guard(lock);return last;}
 }

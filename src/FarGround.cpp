@@ -81,6 +81,7 @@ bool FarGround::Create(ID3D11Device* device,std::string& error) {
     }
     depth.DepthEnable=TRUE;depth.DepthWriteMask=D3D11_DEPTH_WRITE_MASK_ALL;depth.DepthFunc=D3D11_COMPARISON_LESS;
     if(failed(device->CreateDepthStencilState(&depth,&tuftDepthState_),"tuft depth state"))return false;
+    groundTimer_.Create(device,"NMN_Grass.FarGround");tuftTimer_.Create(device,"NMN_Grass.FarTufts");
     created_=true;return true;
 }
 bool FarGround::DrawTufts(ID3D11DeviceContext* context,ID3D11RenderTargetView* color,ID3D11ShaderResourceView* depth,const D3D11_TEXTURE2D_DESC& target,const View& view,const float m[16],std::string& error) {
@@ -244,8 +245,12 @@ bool FarGround::Draw(ID3D11DeviceContext* context,ID3D11RenderTargetView* color,
     ID3D11Buffer* buffers[2]{frame_.Get(),ground_.Get()};context->PSSetConstantBuffers(0,2,buffers);
     ID3D11ShaderResourceView* views[5]{depth,views_[current_].Get(),mixViews_[current_].Get(),mixRowsView_.Get(),speciesRowsView_.Get()};context->PSSetShaderResources(0,5,views);
     ID3D11SamplerState* samplers[1]{sampler_.Get()};context->PSSetSamplers(0,1,samplers);
-    context->Draw(3,0);
-    if(mode==1&&!tuftsFailed_&&!DrawTufts(context,color,depth,desc,view,viewProjection,tuftError_))tuftsFailed_=true;
+    groundTimer_.Begin(context);context->Draw(3,0);groundTimer_.End(context);
+    if(mode==1&&!tuftsFailed_) {
+        tuftTimer_.Begin(context);
+        if(!DrawTufts(context,color,depth,desc,view,viewProjection,tuftError_))tuftsFailed_=true;
+        tuftTimer_.End(context);
+    }
     ID3D11ShaderResourceView* none[5]{};context->PSSetShaderResources(0,5,none);
     return true;
 }

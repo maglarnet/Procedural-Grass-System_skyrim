@@ -2,8 +2,10 @@
 #pragma once
 #include "HeightCapture.h"
 #include "SceneTops.h"
+#include "SeenTextures.h"
 #include <map>
 #include <string>
+#include <unordered_set>
 #include <utility>
 namespace NMN::Grass {
 struct SceneCaptureStats {
@@ -13,6 +15,7 @@ struct SceneCaptureStats {
     unsigned halfMeshes{},badLayouts{};std::string badLayoutExample;
     double walkMs{},worstWalkMs{},stepMs{},worstStepMs{},collectMs{},worstCollectMs{},worstMapMs{},worstReadMs{},worstConvertMs{};
     std::uint64_t meshesDrawn{},readbacks{},slowReadbacks{};
+    unsigned failedReads{};long lastReadError{};
     unsigned ruled{};
     unsigned plants{};
     unsigned multipass{},seasonsSnow{};
@@ -27,7 +30,6 @@ struct SharedTiles {
     std::array<int,25> cellX{},cellY{};std::array<std::uint32_t,25> generation{};
     unsigned slices{};
 };
-struct SeenTexture {std::uint8_t rule{};std::string model;bool listed{},cutout{};};
 struct FirstTiles {unsigned cells{};float seconds{},longest{},attachedNearest=-1,readNearest=-1;};
 class SceneCapture {
 public:
@@ -36,7 +38,7 @@ public:
     static constexpr float kLandRests=0.4f,kLandLongest=1.5f;
     static constexpr float kLandFromRecord=3,kLandFromLand=0.25f;
     static constexpr int kSharedGrid=5,kSharedHalf=kSharedGrid/2;static constexpr unsigned kSharedSlices=kSharedGrid*kSharedGrid;
-    void Reset() {cells_.clear();stats_={};first_={};frames_=0;textures_.clear();sliceOf_.clear();slices_={};changed_.clear();watch_=0;}
+    void Reset() {cells_.clear();stats_={};first_={};frames_=0;textures_.Clear();sliceOf_.clear();slices_={};changed_.clear();watch_=0;}
     void FollowLand(bool on) {followLand_=on;}
     std::vector<GroundBlocks> TakeChanged() {return std::exchange(changed_,{});}
     std::vector<SceneTops::CellKey> RedrawnCells() const;
@@ -48,7 +50,7 @@ public:
     const std::string& ShareError() const {return shareError_;}
     void Update(ID3D11Device* device,ID3D11DeviceContext* context,float time,float centerX,float centerY,float centerZ,std::uint64_t worldspace,SceneTops& tops,std::string& error);
     const SceneCaptureStats& Stats() const {return stats_;}
-    unsigned TexturesSeen() const {return static_cast<unsigned>(textures_.size());}
+    unsigned TexturesSeen() const {return static_cast<unsigned>(textures_.All().size());}
     unsigned TexturesRuled() const;
     std::vector<std::pair<std::string,SeenTexture>> TakeUnlisted();
     FirstTiles TakeFirstTiles() {auto out=first_;first_={};return out;}
@@ -58,7 +60,8 @@ private:
         std::uint64_t redrawn{},watched{};float redrawnSince=-1,redrawnDue=-1;LandRecord record;std::vector<float> planted;bool bare{};};
     HeightCapture gpu_;ID3D11Device* device_{};bool failed_{};
     std::map<SceneTops::CellKey,CellState> cells_;
-    std::map<std::string,SeenTexture> textures_;
+    SeenTextures textures_;
+    std::unordered_set<const void*> seen_,cellRoots_;
     SceneCaptureStats stats_;FirstTiles first_;
     unsigned frames_{};
     struct Slice {int cellX{},cellY{};std::uint32_t generation{};bool used{},filled{};};

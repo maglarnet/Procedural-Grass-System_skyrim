@@ -19,7 +19,7 @@ inline bool FogFromComposite(const CompositeConstants& c,FogValues& out) {
     out.fade=c.nearColor[3];out.valid=true;
     return true;
 }
-struct CompositeCounts {std::uint64_t fog{},plain{},copied{},read{},rejected{},missing{};};
+struct CompositeCounts {std::uint64_t fog{},plain{},copied{},read{},rejected{},missing{},bytes{};};
 void OnCompositePass(ID3D11DeviceContext* context,bool fogged,std::uint32_t frame);
 bool LatestComposite(CompositeConstants& constants,std::uint32_t& frame);
 CompositeCounts CompositePassCounts();

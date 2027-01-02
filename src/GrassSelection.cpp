@@ -267,7 +267,7 @@ bool Selection::Run(ID3D11DeviceContext* context,const View& view,std::string& e
     ID3D11SamplerState* savedSamplers[2]{};context->CSGetSamplers(0,2,savedSamplers);
     {ID3D11SamplerState* ours[2]{shadowCompare_.Get(),pushSampler_.Get()};context->CSSetSamplers(0,2,ours);}
     auto* pushNow=cb.pushA[3]>0.5f?pushNow_.Get():nullptr;auto* pushPrev=cb.pushA[3]>0.5f?pushPrev_.Get():nullptr;
-    auto* shadowMap=shadows?shadowMap_.Get():nullptr;
+    auto* shadowMap=shadows?shadowMap_.Get():nullptr;auto* shadowRest=shadows?shadowRest_.Get():nullptr;
     auto* burnBefore=burnBefore_.Get();auto* cutBefore=cutBefore_.Get();auto* cutVelocity=cutVelocity_.Get();
     auto* eventsUav=events?events_.uav.Get():nullptr;auto* eventCountUav=events?eventCount_.uav.Get():nullptr;
     auto* objectDepth=objectDepth_.Get();auto* objectTops=objectTops_.Get();
@@ -279,12 +279,12 @@ bool Selection::Run(ID3D11DeviceContext* context,const View& view,std::string& e
     pass(2,cb.groups,{{3,counts_.srv.Get()}},{{2,prefix_.uav.Get()},{3,sums_.uav.Get()}});
     pass(3,1,{{5,sums_.srv.Get()}},{{4,offsets_.uav.Get()}});
     pass(4,1,{{5,sums_.srv.Get()},{6,offsets_.srv.Get()}},{{6,arguments_.uav.Get()},{7,stats_.uav.Get()}});
-    pass(5,cb.groups,{{0,roots_.srv.Get()},{3,counts_.srv.Get()},{4,prefix_.srv.Get()},{5,sums_.srv.Get()},{6,offsets_.srv.Get()},{7,objectDepth},{8,objectTops},{9,contactCells_.Get()},{10,contactActive_.Get()},{11,speciesRows},{12,plantTable_.Get()},{15,marksEnd},{16,marksStart},{17,cutZero},{18,burnBefore},{19,cutBefore},{20,cutVelocity},{21,shadowMap},{22,bloodEnd},{23,bloodMade},{25,pushNow},{26,pushPrev}},{{3,eventsUav},{4,eventCountUav},{5,blades_.uav.Get()},{7,stats_.uav.Get()}});
+    pass(5,cb.groups,{{0,roots_.srv.Get()},{3,counts_.srv.Get()},{4,prefix_.srv.Get()},{5,sums_.srv.Get()},{6,offsets_.srv.Get()},{7,objectDepth},{8,objectTops},{9,contactCells_.Get()},{10,contactActive_.Get()},{11,speciesRows},{12,plantTable_.Get()},{15,marksEnd},{16,marksStart},{17,cutZero},{18,burnBefore},{19,cutBefore},{20,cutVelocity},{21,shadowMap},{1,shadowRest},{22,bloodEnd},{23,bloodMade},{25,pushNow},{26,pushPrev}},{{3,eventsUav},{4,eventCountUav},{5,blades_.uav.Get()},{7,stats_.uav.Get()}});
     if(plants) {
         context->ClearUnorderedAccessViewUint(plantCounts_.uav.Get(),zero);
         pass(6,cb.groups,{{0,roots_.srv.Get()},{2,visibility_.srv.Get()},{9,contactCells_.Get()},{10,contactActive_.Get()},{11,speciesRows},{12,plantTable_.Get()},{15,marksEnd},{16,marksStart},{17,cutZero},{18,burnBefore},{19,cutBefore},{20,cutVelocity},{24,contactMovers_.Get()}},{{0,plantCounts_.uav.Get()},{1,plantSlots_.uav.Get()},{3,eventsUav},{4,eventCountUav},{7,stats_.uav.Get()}});
         pass(7,1,{{12,plantTable_.Get()}},{{0,plantCounts_.uav.Get()},{2,plantArgs_.uav.Get()},{3,plantOffsets_.uav.Get()},{7,stats_.uav.Get()}});
-        pass(8,cb.groups,{{0,roots_.srv.Get()},{9,contactCells_.Get()},{10,contactActive_.Get()},{12,plantTable_.Get()},{13,plantSlots_.srv.Get()},{14,plantOffsets_.srv.Get()},{15,marksEnd},{16,marksStart},{21,shadowMap},{22,bloodEnd},{23,bloodMade},{25,pushNow},{26,pushPrev}},{{4,plantInstances_.uav.Get()},{5,plantMotion_.uav.Get()}});
+        pass(8,cb.groups,{{0,roots_.srv.Get()},{9,contactCells_.Get()},{10,contactActive_.Get()},{12,plantTable_.Get()},{13,plantSlots_.srv.Get()},{14,plantOffsets_.srv.Get()},{15,marksEnd},{16,marksStart},{21,shadowMap},{1,shadowRest},{22,bloodEnd},{23,bloodMade},{25,pushNow},{26,pushPrev}},{{4,plantInstances_.uav.Get()},{5,plantMotion_.uav.Get()}});
     }
     if(events&&(freshCuts||freshBurns||(plants&&cb.contactOrigin[3]>0))) {
         auto& r=eventReadbacks_[nextReadback_];
@@ -311,9 +311,9 @@ bool Selection::RunMeshPasses(ID3D11DeviceContext* context,SelectionConstants& c
     pass(10,1,{{12,types}},{{0,meshCounts_.uav.Get()},{2,meshArgs_.uav.Get()},{3,meshOffsets_.uav.Get()},{7,stats_.uav.Get()}});
     ID3D11SamplerState* savedSamplers[2]{};context->CSGetSamplers(0,2,savedSamplers);
     {ID3D11SamplerState* ours[2]{shadowCompare_.Get(),pushSampler_.Get()};context->CSSetSamplers(0,2,ours);}
-    auto* shadowMap=cb.shadowLight[3]>0.5f?shadowMap_.Get():nullptr;
+    auto* shadowMap=cb.shadowLight[3]>0.5f?shadowMap_.Get():nullptr;auto* shadowRest=shadowMap?shadowRest_.Get():nullptr;
     auto* pushNow=cb.pushA[3]>0.5f?pushNow_.Get():nullptr;auto* pushPrev=cb.pushA[3]>0.5f?pushPrev_.Get():nullptr;
-    pass(11,cb.groups,{{0,roots_.srv.Get()},{9,contactCells_.Get()},{10,contactActive_.Get()},{12,types},{13,meshSlots_.srv.Get()},{14,meshOffsets_.srv.Get()},{21,shadowMap},{22,bloodEnd_.Get()},{23,bloodMade_.Get()},{25,pushNow},{26,pushPrev}},{{4,meshInstances_.uav.Get()},{5,plantMotion_.uav.Get()}});
+    pass(11,cb.groups,{{0,roots_.srv.Get()},{9,contactCells_.Get()},{10,contactActive_.Get()},{12,types},{13,meshSlots_.srv.Get()},{14,meshOffsets_.srv.Get()},{21,shadowMap},{1,shadowRest},{22,bloodEnd_.Get()},{23,bloodMade_.Get()},{25,pushNow},{26,pushPrev}},{{4,meshInstances_.uav.Get()},{5,plantMotion_.uav.Get()}});
     context->CSSetSamplers(0,2,savedSamplers);for(auto* s:savedSamplers)if(s)s->Release();
     return true;
 }

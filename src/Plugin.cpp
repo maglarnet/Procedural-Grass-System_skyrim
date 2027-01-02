@@ -495,7 +495,7 @@ void LoadSurfaceAtlas(const std::string& stamp,const std::filesystem::path& path
 }
 NMN_Grass_View grassView{};std::mutex grassViewLock;
 void ClearGrassView() {std::lock_guard lock(grassViewLock);grassView={};}
-std::atomic<bool> tilesWanted{false};bool shareErrorLogged{};
+std::atomic<bool> tilesWanted{false},eventsAsked{false};bool shareErrorLogged{};
 void FillTiles(NMN_Grass_View& v) {
     v.tilesOn=0;v.tiles=nullptr;
     if(!sceneCaptureMode||sceneCapture.Failed())return;
@@ -1838,10 +1838,10 @@ void Update() {
         else if(fogReading.used==FogSource::Composite)by="the game's fog pass";
         else if(fogReading.used==FogSource::Property)by="its fog property (the fog pass not seen lately)";
         else if(fogReading.used==FogSource::Weather)by=useGameFog?"the weather's (the game's unreadable)":"the weather's (NMN_GameFog=0)";
-        SKSE::log::info("NMN fog: the game's fog pass: {} (camera near {:.1f}, far {:.0f}; {}passes with fog {}, without {}; read back {}, rejected {}, no constants {}); "
+        SKSE::log::info("NMN fog: the game's fog pass: {} (camera near {:.1f}, far {:.0f}; {}passes with fog {}, without {}; {} bytes copied, read back {}, rejected {}, no constants {}); "
             "its fog property: {} (unknowns {:.3f}, {:.3f}); the weather's: {}; the grass and the tree cards fog by {}",
             FogText(fogReading.composite,true),fogReading.cameraNearFar[0],fogReading.cameraNearFar[1],compositeHooked?"":"NOT HOOKED, ",
-            passes.fog,passes.plain,passes.read,passes.rejected,passes.missing,
+            passes.fog,passes.plain,passes.bytes,passes.read,passes.rejected,passes.missing,
             FogText(fogReading.game),fogReading.gameUnknown[0],fogReading.gameUnknown[1],FogText(fogReading.weather),by);
     }
     gameLightRead=ReadGameLight(gameLight);
@@ -2011,6 +2011,7 @@ void Update() {
             const auto& c=sceneCapture.Stats();
             SKSE::log::info("NMN scene capture: {} tiles held ({} settled), {} loaded terrain tiles; {} captures, {} tiles read back, {} meshes drawn; last cell {},{}: {} meshes ({} under the object root outside the cells' nodes, {} under the nearby cells' own nodes) in {} frames, {} of them half precision, {} objects visited, {} objects' 3D outside the cell; left out by the last walk: plant cards and other cut-out or blended meshes {}, unlit {}, skinned {}, other shapes {}, without buffers {}, decals {}, owned by no object {}, actors {}, hidden {}, vertex size not matching its flags {}{}; walk {:.3f} ms (worst {:.3f}), draw step {:.3f} ms (worst {:.3f}), readback {:.3f} ms (worst {:.3f}, Map worst {:.3f}, copy out of mapped memory worst {:.3f}, texels to heights worst {:.3f}, {} over 2 ms)",
                 sceneTops.Tiles(),sceneTops.SettledTiles(),terrainDomain.size(),c.captures,c.readbacks,c.meshesDrawn,c.lastX,c.lastY,c.lastMeshes,c.fromObjectRoot,c.fromCells,c.lastFrames,c.halfMeshes,c.visited,c.pruned,c.cards,c.unlit,c.skinned,c.otherShapes,c.noBuffers,c.decals,c.unowned,c.actors,c.hidden,c.badLayouts,c.badLayoutExample.empty()?std::string{}:" (first: "+c.badLayoutExample+")",c.walkMs,c.worstWalkMs,c.stepMs,c.worstStepMs,c.collectMs,c.worstCollectMs,c.worstMapMs,c.worstReadMs,c.worstConvertMs,c.slowReadbacks);
+            if(c.failedReads)SKSE::log::warn("NMN scene capture: {} captures could not be read back, the last with HRESULT {:#010x}; their cells keep what they had and are captured again",c.failedReads,static_cast<std::uint32_t>(c.lastReadError));
         }
         if(const auto redrawn=sceneCaptureMode?sceneCapture.RedrawnCells():std::vector<SceneTops::CellKey>{};!redrawn.empty()||editedLand.blocks||(sceneCaptureMode&&sceneCapture.BareCells()!=bareCellsLogged)) {
             bareCellsLogged=sceneCapture.BareCells();
@@ -2066,7 +2067,7 @@ void Update() {
         {
             const auto s=SunShadow::Last();
             SKSE::log::info("NMN shadows: {}",!shadowsOn?std::string{"off (NMN_Shadows=0)"}:s.on?
-                fmt::format("on at {:.2f}; {} cascades of {} texels, ending at {:.0f}/{:.0f}/{:.0f} units, {:.1f}/{:.1f}/{:.1f} units a texel; {} captures, {} reads",shadowStrength,s.cascades,s.mapSize,s.ends[0],s.ends[1],s.ends[2],s.texel[0],s.texel[1],s.texel[2],s.captures,s.reads):
+                fmt::format("on at {:.2f}; {} cascades of {} texels, ending at {:.0f}/{:.0f}/{:.0f} units, {:.1f}/{:.1f}/{:.1f} units a texel; {} captures ({}), {} reads",shadowStrength,s.cascades,s.mapSize,s.ends[0],s.ends[1],s.ends[2],s.texel[0],s.texel[1],s.texel[2],s.captures,s.copied==ShadowCopy::None?"read from the game's own map, none copied":s.copied==ShadowCopy::First?"the first cascade copied, the rest read from the game's own map":"every cascade copied",s.reads):
                 fmt::format("off: {} ({} captures)",s.off,s.captures));
             const auto& c=pipeline.Casters();
             SKSE::log::info("NMN grass shadows: {}",!grassShadows||!shadowsOn?std::string{"off"}:
@@ -2100,7 +2101,7 @@ void Update() {
             if(const auto& sel=pipeline.GrassSelection();contactSettings.fire||contactSettings.cutting||sel.EventsOn()) {
                 const auto& e=sel.Totals();
                 SKSE::log::info("NMN grass events: {}; {} frames with fresh cuts, {} with fresh burns; {} frames read back (those and frames with bodies near plants): {} events (blades cut {}, clumps caught by fire {}, plants cut down {}, plants burnt {}, plants pushed through {}), {} past the {} a frame",
-                    sel.EventsOn()?"written for other plugins (the grass view v2)":"off",cutEventFrames,burnEventFrames,e.frames,e.all,e.kinds[0],e.kinds[1],e.kinds[2],e.kinds[3],e.kinds[4],e.dropped,Selection::kEventCapacity);
+                    sel.EventsOn()?"written for other plugins (the grass view v2)":eventsAsked?"off":"off (no other plugin has asked for the grass view v2)",cutEventFrames,burnEventFrames,e.frames,e.all,e.kinds[0],e.kinds[1],e.kinds[2],e.kinds[3],e.kinds[4],e.dropped,Selection::kEventCapacity);
             }
             if(bloodAmount>0) {
                 const auto w=Wounds::GetStats();const auto& m=bloodGpu.Stats();
@@ -2120,8 +2121,9 @@ void Update() {
         }
         if(farGrass&&farObjectsMode) {
             const auto& o=farObjects.Stats();
-            SKSE::log::info("NMN far objects: map over cells {}..{} x {}..{}; drawn {} times ({} on entering another cell, {} on the LOD changing); last walk: {} object LOD shapes, {} triangles; shapes by name: {}; under hidden LOD nodes: {}; left out: tree LOD {}, grass LOD {}, terrain LOD {}, other kinds {}, outside the map {}, vertex layouts refused {}, hidden LOD nodes {}; loaded cells in the near layer {} ({} tiles uploaded); walk {:.3f} ms (worst {:.3f}), draw {:.3f} ms (worst {:.3f}), near layer {:.3f} ms (worst {:.3f}){}",
+            SKSE::log::info("NMN far objects: map over cells {}..{} x {}..{}; drawn {} times ({} on entering another cell, {} on the LOD changing); last walk: {} object LOD shapes, {} triangles; shapes by name (counted once a report): {}; under hidden LOD nodes: {}; left out: tree LOD {}, grass LOD {}, terrain LOD {}, other kinds {}, outside the map {}, vertex layouts refused {}, hidden LOD nodes {}; loaded cells in the near layer {} ({} tiles uploaded); walk {:.3f} ms (worst {:.3f}), draw {:.3f} ms (worst {:.3f}), near layer {:.3f} ms (worst {:.3f}){}",
                 o.originX,o.originX+2*FarObjects::kHalfCells-1,o.originY,o.originY+2*FarObjects::kHalfCells-1,o.draws,o.recentred,o.lodChanged,o.shapes,o.triangles,o.names,o.hiddenNames,o.treeLod,o.grassLod,o.terrain,o.otherKinds,o.outside,o.badLayouts,o.hidden,o.nearCells,o.nearUploads,o.walkMs,o.worstWalkMs,o.drawMs,o.worstDrawMs,o.nearMs,o.worstNearMs,farObjects.Failed()?"; FAILED":"");
+            farObjects.WantNames();
         }
         {
             const float seconds=popWindow.startTime>=0?simulationTime-popWindow.startTime:0;
@@ -2433,6 +2435,7 @@ void Render() {
         if(!pipeline.Create(device,limits.maxBlades,error)) {failed=true;SKSE::log::error("NMN grass disabled: {}",error);return;}
         farPipeline=Pipeline{};farPipelineReady=false;farFailed=false;farResident=false;farPending.reset();ResetFarRegion(true);
         pipelineDevice=device;SKSE::log::info("NMN owned grass pipeline created");
+        pipeline.SetTelemetryInterval(kTelemetryFrames);
     }
     const auto started=std::chrono::steady_clock::now();
     Constants constants=DrawEnvironment();std::memcpy(constants.view,camera.view.view.data(),64);std::memcpy(constants.projection,camera.view.projection.data(),64);
@@ -2555,11 +2558,13 @@ void Render() {
         pipeline.SetBlood(bloodGpu.End(),bloodGpu.Made(),bloodA,bloodT);farPipeline.SetBlood(bloodGpu.End(),bloodGpu.Made(),bloodA,bloodT);
     }
     {
-        ShadowFrame shadow{};ID3D11ShaderResourceView* shadowMap=nullptr;
-        if(shadowsOn) {const float adjust[3]{camera.view.adjust.x,camera.view.adjust.y,camera.view.adjust.z};shadowMap=SunShadow::Read(adjust,constants.lightDirection,shadowStrength,shadow);}
-        pipeline.SetShadow(shadowMap,shadow);farPipeline.SetShadow(shadowMap,shadow);
+        ShadowFrame shadow{};ID3D11ShaderResourceView* shadowMap=nullptr;ID3D11ShaderResourceView* shadowRest=nullptr;
+        if(shadowsOn) {const float adjust[3]{camera.view.adjust.x,camera.view.adjust.y,camera.view.adjust.z};shadowMap=SunShadow::Read(adjust,constants.lightDirection,shadowStrength,shadow,shadowRest);}
+        pipeline.SetShadow(shadowMap,shadow,shadowRest);farPipeline.SetShadow(shadowMap,shadow,shadowRest);
     }
-    pipeline.WantEvents(contactEnabled&&(contactSettings.fire||contactSettings.cutting)&&!marksFailed);
+    const auto frameNumber=static_cast<std::uint32_t>(graphics->GetFrameCount());
+    pipeline.SetFrame(frameNumber);
+    pipeline.WantEvents(eventsAsked.load(std::memory_order_relaxed)&&contactEnabled&&(contactSettings.fire||contactSettings.cutting)&&!marksFailed);
     pipeline.SetEventInputs(marksGpu.EndBefore(),freshBurns,marksGpu.CutBefore(),marksGpu.CutVelocity(),freshCuts);
     auto farConstants=constants;
     farConstants.appearance[2]=environment.appearance[2]*0.3f;
@@ -2576,9 +2581,10 @@ void Render() {
     if(farGrass&&farGroundMode&&!farGroundFailed) {
         if(device!=farGroundDevice) {
             if(!farGround.Create(device,error)) {farGroundFailed=true;SKSE::log::error("NMN far ground disabled: {}",error);error.clear();}
-            else farGroundDevice=device;
+            else {farGroundDevice=device;farGround.SetTelemetryInterval(kTelemetryFrames);}
         }
         if(farGround.Created()) {
+            farGround.SetFrame(frameNumber);
             if(farGroundPending) {farGround.Stage(std::move(*farGroundPending));farGroundPending.reset();}
             bool swapped=false;farGround.Continue(context,swapped);
             if(swapped) {
@@ -2689,13 +2695,14 @@ void Render() {
     if(farGrass&&(farPending||farResident)&&!farFailed) {
         if(!farPipelineReady) {
             if(!farPipeline.Create(device,FarLimits().maxBlades,error)) {farFailed=true;SKSE::log::error("NMN far grass disabled: {}",error);}
-            else {farPipelineReady=true;SKSE::log::info("NMN separate far grass pipeline created");}
+            else {farPipelineReady=true;farPipeline.SetTelemetryInterval(kTelemetryFrames);SKSE::log::info("NMN separate far grass pipeline created");}
         }
         if(farPipelineReady&&farPending) {
             farRoots=farPending->roots;farTiles=farPending->tiles;farThinning=farPending->thinning;
             farPipeline.StagePlacement(FarLimits(),std::move(farPending->snapshot),farPending->validated);farPending.reset();farResident=true;
         }
         if(farPipelineReady) {
+            farPipeline.SetFrame(frameNumber);
             farPipeline.SetWind(windFrame);farPipeline.SetFronts(frontsA,frontsB);farPipeline.SetBursts(burstA,burstB);farPipeline.SetHonami(honamiA,honamiB);farPipeline.SetBuffet(buffetA,buffetB);farPipeline.SetMotionTarget(motion);
             farPipeline.SetThinning(farThinning.fullDistance,farThinning.keepScale,farThinning.active);
             farPipeline.SetHandover(CurrentFarHandover());
@@ -2714,6 +2721,11 @@ void Render() {
     }
     lastFrame=graphics->GetFrameCount();
     if(logFrames++%300==0) {
+        // A second eye reuses the selection. Count it and any later colour draws in the frame they ran in.
+        const auto cost=CostOfFrame(std::array{&pipeline.DrawTimes(),&farPipeline.DrawTimes(),&pipeline.ColourTimes(),&farPipeline.ColourTimes(),&farGround.GroundTimes(),&farGround.TuftTimes(),&pipeline.CasterTimes()});
+        auto part=[&](std::size_t pass,const GpuTiming& timing) {return cost.ran[pass]?fmt::format("{:.3f} (average {:.3f}, worst {:.3f})",cost.ms[pass],timing.Average(),timing.worst):std::string("not drawn");};
+        if(cost.known)SKSE::log::info("NMN GPU cost of frame {}, {} frames ago: {:.3f} ms in all: selection and first draw near {:.3f} and far {:.3f}, further draws (colour pass or second eye) near {} and far {}, far ground {}, far tufts {}, grass shadows {}; one frame in {} timed",
+            cost.frame,lastFrame-cost.frame,cost.total,cost.ms[0],cost.ms[1],part(2,pipeline.ColourTiming()),part(3,farPipeline.ColourTiming()),part(4,farGround.GroundTiming()),part(5,farGround.TuftTiming()),part(6,pipeline.Casters()),kTelemetryFrames);
         const auto& sample=pipeline.Statistics();const auto& gpu=sample.stats;
         const auto& probe=gpu.probes[gpu.blades[0]?0:gpu.blades[1]?1:gpu.blades[2]?2:3];
         const auto ms=std::chrono::duration<double,std::milli>(std::chrono::steady_clock::now()-started).count();
@@ -2776,15 +2788,19 @@ struct ShadowMapsHook {
         auto* renderer=RE::BSGraphics::Renderer::GetSingleton();if(!renderer)return;
         auto& rt=renderer->GetRuntimeData();
         auto* device=reinterpret_cast<ID3D11Device*>(rt.forwarder);auto* context=reinterpret_cast<ID3D11DeviceContext*>(rt.context);
-        SunShadow::Capture(device,context);
-        if(grassShadows&&enabled&&device==pipelineDevice.Get()) {
-            std::scoped_lock guard(frameLock);
+        std::scoped_lock guard(frameLock);
+        const bool casting=grassShadows&&enabled&&device==pipelineDevice.Get();
+        // Plants and tree cards sample all cascades through a single pixel shader view.
+        const bool readers=(treeCardsOn&&treeCardShadows)||meshPlantsOn||(plantSet&&!plantSet->plants.empty());
+        SunShadow::Capture(device,context,casting&&pipeline.CastersReady(),readers);
+        if(casting) {
             if(!pipeline.CastersReady())castOff="no grass drawn yet";
             else {
                 ID3D11DepthStencilView* depth=nullptr;D3D11_VIEWPORT viewport{};float worldToMap[16];std::string why;
                 if(!SunShadow::FirstCascade(device,depth,viewport,worldToMap,why))castOff=why;
                 else {
                     std::string error;
+                    if(auto* graphics=RE::BSGraphics::State::GetSingleton())pipeline.SetFrame(static_cast<std::uint32_t>(graphics->GetFrameCount()));
                     if(pipeline.DrawShadowCasters(context,depth,viewport,worldToMap,error)) {++castFrames;castOff.clear();}
                     else {castOff=error;if(!castErrorLogged) {SKSE::log::error("NMN grass shadows: {}",error);castErrorLogged=true;}}
                 }
@@ -3044,6 +3060,7 @@ extern "C" __declspec(dllexport) bool NMN_Grass_GetView(NMN_Grass_View* view) {
     const auto size=view->size;
     if(size!=kGrassViewV1Size&&size!=kGrassViewV2Size&&size<sizeof(NMN_Grass_View))return false;
     if(size>=sizeof(NMN_Grass_View))tilesWanted.store(true,std::memory_order_relaxed);
+    if(size>=kGrassViewV2Size)eventsAsked.store(true,std::memory_order_relaxed);
     NMN_Grass_View copy;
     {std::lock_guard lock(grassViewLock);copy=grassView;}
     if(size==kGrassViewV1Size) {std::memcpy(view,&copy,kGrassViewV1Size);view->size=size;view->version=1;return true;}

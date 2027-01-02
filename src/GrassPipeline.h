@@ -70,6 +70,13 @@ public:
     void TakeStagingReport() {staging_.completed=false;}
     static constexpr std::size_t kStageBytesPerFrame=2u<<20;
     const TelemetrySample& Statistics() const {return telemetry_.Latest();}
+    void SetTelemetryInterval(unsigned frames) {telemetry_.SetInterval(frames);meshTelemetry_.SetInterval(frames);colourTimer_.SetInterval(frames);casterTimer_.SetInterval(frames);}
+    // The game's frame number: every pass times the same frames by it.
+    void SetFrame(std::uint32_t frame) {telemetry_.SetFrame(frame);meshTelemetry_.SetFrame(frame);colourTimer_.SetFrame(frame);casterTimer_.SetFrame(frame);}
+    const FrameTimes& DrawTimes() const {return telemetry_.Times();}
+    const FrameTimes& ColourTimes() const {return colourTimer_.Times();}
+    const FrameTimes& CasterTimes() const {return casterTimer_.Times();}
+    const GpuTiming& ColourTiming() const {return colourTimer_.Timing();}
     void SetWind(const WindFrame& wind) {selection_.SetWind(wind);meshSelection_.SetWind(wind);}
     void SetSpecies(std::span<const SpeciesRow> rows) {extraSpecies_=std::min<std::size_t>(rows.size(),kMaxSpecies-1);std::copy_n(rows.begin(),extraSpecies_,speciesRows_.begin()+1);}
     void SetPlants(std::shared_ptr<const PlantSet> plants) {plants_=std::move(plants);}
@@ -94,8 +101,8 @@ public:
     void SetMarks(ID3D11ShaderResourceView* end,ID3D11ShaderResourceView* start,const float a[4],const std::uint32_t t[4]) {selection_.SetMarks(end,start,a,t);meshSelection_.SetMarks(end,start,a,t);}
     void SetBlood(ID3D11ShaderResourceView* end,ID3D11ShaderResourceView* made,const float a[4],const std::uint32_t t[4]) {selection_.SetBlood(end,made,a,t);meshSelection_.SetBlood(end,made,a,t);}
     void SetCuts(ID3D11ShaderResourceView* zero,const float c[4],const float d[4],const std::uint32_t u[4]) {selection_.SetCuts(zero,c,d,u);meshSelection_.SetCuts(zero,c,d,u);}
-    void SetShadow(ID3D11ShaderResourceView* map,const ShadowFrame& frame) {
-        selection_.SetShadow(map,frame);meshSelection_.SetShadow(map,frame);plantShadowMap_=map;plantShadow_=frame;if(!map)plantShadow_.light[3]=0;
+    void SetShadow(ID3D11ShaderResourceView* map,const ShadowFrame& frame,ID3D11ShaderResourceView* rest=nullptr) {
+        selection_.SetShadow(map,frame,rest);meshSelection_.SetShadow(map,frame,rest);plantShadowMap_=map;shadowRest_=rest;plantShadow_=frame;if(!map)plantShadow_.light[3]=0;
     }
     void WantEvents(bool on) {selection_.WantEvents(on);}
     void SetEventInputs(ID3D11ShaderResourceView* burnBefore,bool freshBurns,ID3D11ShaderResourceView* cutBefore,ID3D11ShaderResourceView* cutVelocity,bool freshCuts) {selection_.SetEventInputs(burnBefore,freshBurns,cutBefore,cutVelocity,freshCuts);}
@@ -103,8 +110,7 @@ public:
     unsigned PlantDraws() const {return plantDraws_;}
     bool DrawShadowCasters(ID3D11DeviceContext* context,ID3D11DepthStencilView* depth,const D3D11_VIEWPORT& viewport,const float worldToMap[16],std::string& error);
     bool CastersReady() const {return lastNearValid_;}
-    struct CasterTiming {double ms{},worst{};std::uint64_t samples{},draws{};};
-    const CasterTiming& Casters() const {return casterTiming_;}
+    const GpuTiming& Casters() const {return casterTimer_.Timing();}
     void SetMotionTarget(ID3D11RenderTargetView* target) {motion_=target;}
     void InvalidatePlacement() {uploadedWorld_=nullptr;uploadedRevision_=~std::uint64_t{};uploadedTopology_=~std::uint64_t{};}
     std::uint64_t Uploads() const {return uploads_;}
@@ -123,6 +129,7 @@ private:
     void UnbindSurface(ID3D11DeviceContext* context);
     void BindPlantShadow(ID3D11DeviceContext* context,bool on);
     void UnbindPlantShadow(ID3D11DeviceContext* context);
+    void ReleaseBoundShadowMap(ID3D11DeviceContext* context);
     bool Ready(ID3D11DeviceContext* context,ID3D11RenderTargetView* color,ID3D11DepthStencilView* depth,const Limits& limits,std::string& error);
     bool RunAndDraw(ID3D11DeviceContext* context,ID3D11RenderTargetView* color,ID3D11DepthStencilView* depth,
         const View& view,const Constants& input,bool reversed,std::string& error,DrawPass pass=DrawPass::Full,const D3D11_VIEWPORT* viewport=nullptr,bool again=false);
@@ -146,7 +153,7 @@ private:
     std::vector<ID3D11ShaderResourceView*> plantTextures_;
     Microsoft::WRL::ComPtr<ID3D11Buffer> plantVertices_,plantTable_,plantDraw_;
     Microsoft::WRL::ComPtr<ID3D11ShaderResourceView> plantVerticesSrv_,plantTableSrv_;
-    Microsoft::WRL::ComPtr<ID3D11ShaderResourceView> plantShadowMap_;ShadowFrame plantShadow_{};
+    Microsoft::WRL::ComPtr<ID3D11ShaderResourceView> plantShadowMap_,shadowRest_;ShadowFrame plantShadow_{};
     Microsoft::WRL::ComPtr<ID3D11Buffer> plantShadowCb_;Microsoft::WRL::ComPtr<ID3D11SamplerState> plantShadowCompare_;
     Microsoft::WRL::ComPtr<ID3D11ShaderResourceView> referenceStatsSRV_;
     Microsoft::WRL::ComPtr<ID3D11RasterizerState> raster_;
@@ -155,13 +162,11 @@ private:
     Microsoft::WRL::ComPtr<ID3D11DepthStencilState> depth_[2];
     Constants lastNear_{};bool lastNearValid_{};
     Microsoft::WRL::ComPtr<ID3D11Buffer> casterArgs_;Microsoft::WRL::ComPtr<ID3D11RasterizerState> casterRaster_;
-    struct CasterTimer {Microsoft::WRL::ComPtr<ID3D11Query> disjoint,begin,end;bool pending{};};
-    CasterTimer casterTimers_[4]{};unsigned nextCasterTimer_{};CasterTiming casterTiming_{};
     bool CreateCasterResources(ID3D11Device* device,std::string& error);
     unsigned capacity_{};
     ID3D11RenderTargetView* motion_{};
     Selection selection_;
-    Telemetry telemetry_;
+    Telemetry telemetry_;GpuTimer colourTimer_,casterTimer_;
     bool selectionReady_{};
     std::uint64_t uploadedRevision_=~std::uint64_t{},uploads_{};
     std::uint64_t uploadedTopology_=~std::uint64_t{},rootPatches_{},tilePatches_{};
