@@ -5,6 +5,7 @@
 #include "GrassSpecies.h"
 #include "StateGuard.h"
 #include <wrl/client.h>
+#include <chrono>
 #include <cmath>
 #include <cstdlib>
 #include <cstdint>
@@ -12,12 +13,22 @@
 #include <iostream>
 #include <stdexcept>
 #include <string>
+#include <thread>
 #include <vector>
 using namespace NMN::Grass;
 using Microsoft::WRL::ComPtr;
 namespace {
 void Require(bool condition,const std::string& message) {if(!condition)throw std::runtime_error(message);}
 void HR(HRESULT hr) {if(FAILED(hr))throw std::runtime_error("D3D HRESULT "+std::to_string(static_cast<unsigned>(hr)));}
+// Readbacks are never waited for, so the test asks again until they are in. On a busy computer the software device takes its time: give it half a minute, not a number of tries.
+void Arrive(ID3D11DeviceContext* context,HeightCapture& capture,std::vector<CaptureResult>& results) {
+    const auto until=std::chrono::steady_clock::now()+std::chrono::seconds(30);
+    for(;;) {
+        context->Flush();capture.Collect(context,results);
+        if(!results.empty()||std::chrono::steady_clock::now()>=until)return;
+        std::this_thread::sleep_for(std::chrono::milliseconds(1));
+    }
+}
 std::uint16_t Half(float value) {
     if(value==0)return 0;
     std::uint32_t bits;std::memcpy(&bits,&value,4);
@@ -290,7 +301,7 @@ void CheckCapture(D3D_DRIVER_TYPE driver) {
         Require(restored,"the state guard restores viewport, vertex and index buffers");
     }
     std::vector<CaptureResult> results;
-    for(unsigned i=0;i<1000&&results.empty();++i) {context->Flush();capture.Collect(context.Get(),results);}
+    Arrive(context.Get(),capture,results);
     Require(results.size()==1&&results[0].cellX==0&&results[0].cellY==0&&results[0].tops.size()==SceneTops::kSize*SceneTops::kSize,"the tile is read back (results "+std::to_string(results.size())+", last Map "+std::to_string(static_cast<unsigned long>(capture.LastMapResult()))+", in flight "+std::to_string(capture.InFlight())+")"+messages());
     Require(capture.CanBegin()&&capture.InFlight()==0,"its readback texture is free again");
     Require(results[0].rules.size()==results[0].tops.size(),"each texel's rule is read back with its height");
@@ -339,7 +350,7 @@ void CheckCapture(D3D_DRIVER_TYPE driver) {
         Require(at(slice,2000,2000)<-1e29f,"-1e30 where nothing was drawn");
         Require(same(at(slice,1100,1500-8),100)&&at(slice,1100,1500+8)<-1e29f,"row 0 at the cell's lowest y");
         std::vector<CaptureResult> own;
-        for(unsigned i=0;i<1000&&own.empty();++i) {context->Flush();capture.Collect(context.Get(),own);}
+        Arrive(context.Get(),capture,own);
         Require(own.size()==1,"the grass's own copy is read back");
         SceneTops mine;mine.SetTile({0,0},std::move(own[0].tops),std::move(own[0].rules),0);
         Require(same(mine.Top(1300,1300),300)&&same(mine.Top(1100,1100),100),"the grass's own copy keeps the tree");
@@ -347,7 +358,7 @@ void CheckCapture(D3D_DRIVER_TYPE driver) {
         capture.Begin(0,0,base,std::move(other));
         while(capture.Busy()) {StateGuard guard(context.Get());capture.Step(context.Get());}
         Require(capture.TakeSharedSlice()<0&&same(at(readSlice(2),1300,1300),100),"a capture without a slice leaves the slices alone");
-        own.clear();for(unsigned i=0;i<1000&&own.empty();++i) {context->Flush();capture.Collect(context.Get(),own);}
+        own.clear();Arrive(context.Get(),capture,own);
         {
             struct Vertex {float p[4];std::uint8_t rest[24];};static_assert(sizeof(Vertex)==40);
             const auto layout=DecodeVertexDesc(kRedrawnLand);
@@ -363,7 +374,7 @@ void CheckCapture(D3D_DRIVER_TYPE driver) {
             while(capture.Busy()) {StateGuard guard(context.Get());capture.Step(context.Get());}
             Require(capture.TakeSharedSlice()==1,"the slice is written");const auto shared=readSlice(1);
             Require(same(at(shared,1100,1100),1000)&&same(at(shared,3100,3100),10)&&at(shared,2000,2000)<-1e29f,"the shared slice holds the objects without the redrawn ground");
-            own.clear();for(unsigned i=0;i<1000&&own.empty();++i) {context->Flush();capture.Collect(context.Get(),own);}
+            own.clear();Arrive(context.Get(),capture,own);
             Require(own.size()==1,"the tile with redrawn ground is read back");
             SceneTops redrawn;redrawn.SetTile({0,0},std::move(own[0].tops),std::move(own[0].rules),0);
             Require(redrawn.HasLand({0,0})&&redrawn.Top(2000,2000)==SceneTops::kEmpty&&redrawn.Top(3100,3100)==SceneTops::kEmpty&&same(redrawn.Top(1100,1100),1000)&&redrawn.SurfaceAt(1100,1100)->rule==5,"the tops hold what stands on the ground, not the ground nor what lies buried");
@@ -407,7 +418,7 @@ void CheckCapture(D3D_DRIVER_TYPE driver) {
             const auto shared=readSlice(1);
             Require(cutSlice==1&&same(at(shared,2400,2200),100)&&at(shared,3500,2100)<-1e29f,"cut-out shapes stay out of the shared slice: NMN_Particles' tiles as before");
             std::vector<CaptureResult> cutOwn;
-            for(unsigned i=0;i<1000&&cutOwn.empty();++i) {context->Flush();capture.Collect(context.Get(),cutOwn);}
+            Arrive(context.Get(),capture,cutOwn);
             Require(cutOwn.size()==1,"the cut-outs' tile is read back"+messages());
             SceneTops cutTops;cutTops.SetTile({0,0},std::move(cutOwn[0].tops),std::move(cutOwn[0].rules),0);
             auto surface=[&](float x,float y){const auto s=cutTops.SurfaceAt(x,y);return s?*s:SceneTops::Surface{};};

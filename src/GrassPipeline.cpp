@@ -83,7 +83,7 @@ bool Pipeline::Create(ID3D11Device* device,unsigned capacity,std::string& error)
     species.MiscFlags=D3D11_RESOURCE_MISC_BUFFER_STRUCTURED;species.StructureByteStride=sizeof(SpeciesRow);
     if(!Check(device->CreateBuffer(&species,nullptr,&species_),"Create species",error)||!Check(device->CreateShaderResourceView(species_.Get(),nullptr,&speciesSrv_),"Create species SRV",error))return false;
     Name(species_.Get(),"NMN_Grass.Species");Name(speciesSrv_.Get(),"NMN_Grass.Species SRV");
-    capacity_=capacity;telemetry_.Create(device);meshTelemetry_.Create(device,false);return true;
+    capacity_=capacity;telemetry_.Create(device);meshTelemetry_.Create(device,false);colourTimer_.Create(device,"NMN_Grass.ColourPass");casterTimer_.Create(device,"NMN_Grass.Casters");return true;
 }
 bool Pipeline::CreateCasterResources(ID3D11Device* device,std::string& error) {
     D3D11_BUFFER_DESC args{};args.ByteWidth=16;args.Usage=D3D11_USAGE_DEFAULT;args.BindFlags=D3D11_BIND_SHADER_RESOURCE;
@@ -91,10 +91,6 @@ bool Pipeline::CreateCasterResources(ID3D11Device* device,std::string& error) {
     if(!Check(device->CreateBuffer(&args,nullptr,&casterArgs_),"Create caster arguments",error))return false;
     D3D11_RASTERIZER_DESC raster{};raster.FillMode=D3D11_FILL_SOLID;raster.CullMode=D3D11_CULL_NONE;raster.DepthClipEnable=TRUE;raster.SlopeScaledDepthBias=1.0f;
     if(!Check(device->CreateRasterizerState(&raster,&casterRaster_),"Create caster raster",error))return false;
-    for(auto& t:casterTimers_) {
-        D3D11_QUERY_DESC disjoint{D3D11_QUERY_TIMESTAMP_DISJOINT,0},stamp{D3D11_QUERY_TIMESTAMP,0};
-        if(FAILED(device->CreateQuery(&disjoint,&t.disjoint))||FAILED(device->CreateQuery(&stamp,&t.begin))||FAILED(device->CreateQuery(&stamp,&t.end)))t={};
-    }
     Name(casterArgs_.Get(),"NMN_Grass.CasterArgs");Name(casterRaster_.Get(),"NMN_Grass.CasterRaster");
     return true;
 }
@@ -103,14 +99,6 @@ bool Pipeline::DrawShadowCasters(ID3D11DeviceContext* context,ID3D11DepthStencil
     if(!casterArgs_) {
         ComPtr<ID3D11Device> device;context->GetDevice(&device);
         if(!CreateCasterResources(device.Get(),error))return false;
-    }
-    for(auto& t:casterTimers_) {
-        if(!t.pending)continue;
-        D3D11_QUERY_DATA_TIMESTAMP_DISJOINT clock{};UINT64 begin{},end{};
-        if(context->GetData(t.disjoint.Get(),&clock,sizeof(clock),D3D11_ASYNC_GETDATA_DONOTFLUSH)!=S_OK||context->GetData(t.begin.Get(),&begin,sizeof(begin),D3D11_ASYNC_GETDATA_DONOTFLUSH)!=S_OK||
-           context->GetData(t.end.Get(),&end,sizeof(end),D3D11_ASYNC_GETDATA_DONOTFLUSH)!=S_OK)continue;
-        t.pending=false;
-        if(!clock.Disjoint&&clock.Frequency&&end>=begin) {const double ms=static_cast<double>(end-begin)*1000.0/static_cast<double>(clock.Frequency);casterTiming_.ms+=ms;++casterTiming_.samples;casterTiming_.worst=std::max(casterTiming_.worst,ms);}
     }
     StateGuard restore(context);
     context->SetPredication(nullptr,FALSE);
@@ -141,12 +129,8 @@ bool Pipeline::DrawShadowCasters(ID3D11DeviceContext* context,ID3D11DepthStencil
     context->GSSetShader(nullptr,nullptr,0);context->HSSetShader(nullptr,nullptr,0);context->DSSetShader(nullptr,nullptr,0);
     auto* cb=constants_.Get();context->VSSetConstantBuffers(0,1,&cb);
     ID3D11ShaderResourceView* srvs[]{selection_.Blades(),selection_.StatisticsSRV(),speciesSrv_.Get()};context->VSSetShaderResources(0,3,srvs);
-    auto& timer=casterTimers_[nextCasterTimer_];const bool timed=timer.disjoint&&!timer.pending;
-    if(timed) {context->Begin(timer.disjoint.Get());context->End(timer.begin.Get());}
-    context->DrawInstancedIndirect(casterArgs_.Get(),0);
-    if(timed) {context->End(timer.end.Get());context->End(timer.disjoint.Get());timer.pending=true;nextCasterTimer_=(nextCasterTimer_+1)%4;}
+    casterTimer_.Begin(context);context->DrawInstancedIndirect(casterArgs_.Get(),0);casterTimer_.End(context);
     ID3D11ShaderResourceView* none[3]{};context->VSSetShaderResources(0,3,none);
-    ++casterTiming_.draws;
     return true;
 }
 void SkyShape(Constants& c,float strength) {
@@ -296,6 +280,14 @@ void Pipeline::BindPlantShadow(ID3D11DeviceContext* context,bool on) {
     ID3D11ShaderResourceView* map=shadows&&cb?plantShadowMap_.Get():nullptr;context->PSSetShaderResources(6,1,&map);
 }
 void Pipeline::UnbindPlantShadow(ID3D11DeviceContext* context) {ID3D11ShaderResourceView* none=nullptr;context->PSSetShaderResources(6,1,&none);}
+// The game's own shadow map may be what the grass reads. D3D11 reads nothing from a map that is still bound for drawing, so it is let go first; StateGuard binds it again.
+void Pipeline::ReleaseBoundShadowMap(ID3D11DeviceContext* context) {
+    if(!plantShadowMap_)return;
+    ComPtr<ID3D11DepthStencilView> bound;context->OMGetRenderTargets(0,nullptr,&bound);
+    if(!bound)return;
+    ComPtr<ID3D11Resource> target,map,rest;bound->GetResource(&target);plantShadowMap_->GetResource(&map);if(shadowRest_)shadowRest_->GetResource(&rest);
+    if(target==map||target==rest)context->OMSetRenderTargets(0,nullptr,nullptr);
+}
 bool Pipeline::BindConstants(ID3D11DeviceContext* context,const Constants& constants,std::string& error) {
     D3D11_MAPPED_SUBRESOURCE mapped{};
     if(!Check(context->Map(constants_.Get(),0,D3D11_MAP_WRITE_DISCARD,0,&mapped),"Map grass constants",error))return false;
@@ -337,6 +329,7 @@ bool Pipeline::Ready(ID3D11DeviceContext* context,ID3D11RenderTargetView* color,
     if(!selectionReady_) {
         ComPtr<ID3D11Device> device;context->GetDevice(&device);
         if(!selection_.Create(device.Get(),limits,error))return false;
+        selection_.SetShadow(plantShadowMap_.Get(),plantShadow_,shadowRest_.Get());
         selectionReady_=true;limits_=limits;
     }
     return true;
@@ -400,11 +393,12 @@ bool Pipeline::RunAndDraw(ID3D11DeviceContext* context,ID3D11RenderTargetView* c
     context->SetPredication(nullptr,FALSE);
     if(viewport)context->RSSetViewports(1,viewport);
     if(select) {
+        ReleaseBoundShadowMap(context);
         telemetry_.Begin(context);
         if(!UpdateSpecies(context,input,limits_,error)||!UpdatePlants(context,error)) {telemetry_.SelectionDone(context);telemetry_.End(context,selection_.Statistics());return false;}
         if(!selection_.Run(context,view,error)) {telemetry_.SelectionDone(context);telemetry_.End(context,selection_.Statistics());return false;}
         telemetry_.SelectionDone(context);
-    }
+    } else colourTimer_.Begin(context);
     const bool depthOnly=pass==DrawPass::DepthOnly;
     Bind(context,depthOnly?nullptr:color,depth,reversed);BindSurface(context);
     if(depthOnly)context->PSSetShader(nullptr,nullptr,0);
@@ -443,13 +437,14 @@ bool Pipeline::RunAndDraw(ID3D11DeviceContext* context,ID3D11RenderTargetView* c
     }
     UnbindPlantShadow(context);
     UnbindSurface(context);
-    if(select)telemetry_.End(context,selection_.Statistics());
+    if(select)telemetry_.End(context,selection_.Statistics());else colourTimer_.End(context);
     return success;
 }
 bool Pipeline::RunMeshPlants(ID3D11DeviceContext* context,const View& view,std::string& error) {
     ComPtr<ID3D11Device> device;context->GetDevice(&device);
     if(!meshReady_) {
         if(!meshSelection_.Create(device.Get(),meshWorld_->Configuration(),error,SelectionKind::MeshPlants))return false;
+        meshSelection_.SetShadow(plantShadowMap_.Get(),plantShadow_,shadowRest_.Get());
         meshReady_=true;meshUploadedWorld_=nullptr;
     }
     const auto& rows=meshFrame_->rows;

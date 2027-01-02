@@ -45,6 +45,7 @@ public:
     unsigned InFlight() const;
     long LastMapResult() const {return lastMap_;}
     unsigned FailedMaps() const {return failedMaps_;}
+    long LastFailure() const {return lastFailure_;}
     double WorstMapMs() const {return worstMapMs_;}
     double WorstReadMs() const {return worstReadMs_;}
     double WorstConvertMs() const {return worstConvertMs_;}
@@ -79,7 +80,7 @@ private:
     int shareSlice_=-1,written_=-1;std::size_t shareAt_{};bool shared_{};
     unsigned slot_{};
     bool busy_{},started_{},ready_{};
-    long lastMap_{};unsigned failedMaps_{},collects_{};double worstMapMs_{},worstReadMs_{},worstConvertMs_{};
+    long lastMap_{},lastFailure_{};unsigned failedMaps_{},collects_{};double worstMapMs_{},worstReadMs_{},worstConvertMs_{};
     std::vector<std::vector<float>> spare_;
 };
 }

@@ -44,6 +44,7 @@ void CheckGround();
 void CheckFarCache();
 void CheckFarSource();
 void CheckCapture(D3D_DRIVER_TYPE driver);
+void CheckCopies(D3D_DRIVER_TYPE driver);
 void CheckTreeCards(D3D_DRIVER_TYPE driver);
 namespace {
 D3D_DRIVER_TYPE testDriver=D3D_DRIVER_TYPE_WARP;
@@ -1805,7 +1806,7 @@ int main(int argc,char** argv) {
         std::vector<std::string> wanted;for(int i=1;i<argc;++i)if(const std::string a=argv[i];a=="--hardware")testDriver=D3D_DRIVER_TYPE_HARDWARE;else wanted.push_back(a);
         if(wanted.size()==2&&wanted[0]=="areas") {CheckSplitPresets(wanted[1]);return 0;}
         const std::pair<const char*,void(*)()> parts[]{{"core",[]{CheckSeasonMarks();CheckShaderCache();CheckCore();CheckGround();CheckFarCache();CheckFarSource();}},{"selection",[]{CheckSelection(testDriver);}},
-            {"draw",[]{CheckCapture(testDriver);CheckGPU();CheckEarlyGrass();}},{"plants",[]{CheckPlantDraw();CheckMeshPlantDraw();CheckSurfaceDraw();}},{"trees",[]{CheckTreeCards(testDriver);}}};
+            {"draw",[]{CheckCapture(testDriver);CheckGPU();CheckEarlyGrass();}},{"plants",[]{CheckPlantDraw();CheckMeshPlantDraw();CheckSurfaceDraw();}},{"trees",[]{CheckTreeCards(testDriver);}},{"copies",[]{CheckCopies(testDriver);}}};
         for(const auto& w:wanted)Require(std::any_of(std::begin(parts),std::end(parts),[&](const auto& p){return w==p.first;}),"no part named "+w);
         if(!wanted.empty()&&std::find(wanted.begin(),wanted.end(),"core")==wanted.end())UseShaderCache(std::filesystem::path(NMN_TEST_OUTPUT).parent_path()/"TestShaders");
         for(const auto& [name,run]:parts)if(wanted.empty()||std::find(wanted.begin(),wanted.end(),name)!=wanted.end())run();

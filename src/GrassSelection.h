@@ -121,7 +121,8 @@ public:
         burnBefore_=burnBefore;cutBefore_=cutBefore;cutVelocity_=cutVelocity;freshBurns_=freshBurns&&burnBefore;freshCuts_=freshCuts&&cutBefore&&cutVelocity;
     }
     bool EventsOn() const {return eventsWanted_&&events_.buffer;}
-    void SetShadow(ID3D11ShaderResourceView* map,const ShadowFrame& frame) {shadowMap_=map;shadow_=frame;if(!map)shadow_.light[3]=0;}
+    // `rest` holds the cascades after the first when `map` does not.
+    void SetShadow(ID3D11ShaderResourceView* map,const ShadowFrame& frame,ID3D11ShaderResourceView* rest=nullptr) {shadowMap_=map;shadowRest_=rest?rest:map;shadow_=frame;if(!map)shadow_.light[3]=0;}
     ID3D11ShaderResourceView* Events() const {return events_.srv.Get();}
     ID3D11ShaderResourceView* EventCount() const {return eventCount_.srv.Get();}
     ID3D11Buffer* EventBuffer() const {return events_.buffer.Get();}
@@ -182,7 +183,7 @@ private:
     Buffer plantCounts_,plantSlots_,plantArgs_,plantOffsets_,plantInstances_;
     bool CreatePlantBuffers(ID3D11Device* device,std::string& error);
     Buffer events_,eventCount_;bool eventsWanted_{},freshBurns_{},freshCuts_{};std::uint32_t eventSerial_{};
-    Microsoft::WRL::ComPtr<ID3D11ShaderResourceView> shadowMap_;ShadowFrame shadow_{};Microsoft::WRL::ComPtr<ID3D11SamplerState> shadowCompare_;
+    Microsoft::WRL::ComPtr<ID3D11ShaderResourceView> shadowMap_,shadowRest_;ShadowFrame shadow_{};Microsoft::WRL::ComPtr<ID3D11SamplerState> shadowCompare_;
     Microsoft::WRL::ComPtr<ID3D11ShaderResourceView> burnBefore_,cutBefore_,cutVelocity_;
     struct EventReadback {Microsoft::WRL::ComPtr<ID3D11Buffer> staging;bool pending{};};
     EventReadback eventReadbacks_[4];unsigned nextReadback_{};EventTotals eventTotals_{};

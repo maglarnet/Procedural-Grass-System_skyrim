@@ -24,7 +24,8 @@ struct Walk {
     float originX{},originY{},baseZ{};
     std::vector<CaptureMesh>* out{};std::unordered_set<const void*>* seen{};SceneCaptureStats* stats{};unsigned* found{};
     const std::unordered_set<const void*>* cellRoots{};
-    std::map<std::string,SeenTexture>* textures{};
+    SeenTextures* textures{};
+    std::unordered_map<RE::FormID,RE::BGSTextureSet*>* seasonSets{};
     bool seasonsSnow{};
     const RE::TESObjectREFR* askedOwner{};bool blacklisted{};
 };
@@ -38,15 +39,18 @@ RE::BGSTextureSet* AsTextureSetForm(RE::BSTextureSet* set) {
     if(!set||!vtable||*reinterpret_cast<const std::uintptr_t*>(set)!=vtable)return nullptr;
     return static_cast<RE::BGSTextureSet*>(set);
 }
-std::string DiffuseTexture(RE::BSLightingShaderProperty& lighting) {
+const char* DiffuseTexture(RE::BSLightingShaderProperty& lighting,Walk& w) {
     auto* material=static_cast<RE::BSLightingShaderMaterialBase*>(lighting.GetBaseMaterial());
-    if(!material)return {};
-    if(SeasonsOnMeshes())if(auto* form=AsTextureSetForm(material->textureSet.get());form&&form->pad12C&&form->pad12C!=form->GetFormID())
-        if(auto* season=RE::TESForm::LookupByID<RE::BGSTextureSet>(form->pad12C))
+    if(!material)return nullptr;
+    if(SeasonsOnMeshes())if(auto* form=AsTextureSetForm(material->textureSet.get());form&&form->pad12C&&form->pad12C!=form->GetFormID()) {
+        const auto [known,first]=w.seasonSets->try_emplace(form->pad12C);
+        if(first)known->second=RE::TESForm::LookupByID<RE::BGSTextureSet>(form->pad12C);
+        if(auto* season=known->second)
             if(const char* path=season->GetTexturePath(RE::BSTextureSet::Texture::kDiffuse);path&&*path)return path;
+    }
     if(material->textureSet)if(const char* path=material->textureSet->GetTexturePath(RE::BSTextureSet::Texture::kDiffuse);path&&*path)return path;
     if(material->diffuseTexture)if(const char* name=material->diffuseTexture->name.c_str();name&&*name)return name;
-    return {};
+    return nullptr;
 }
 std::string ModelOf(RE::TESObjectREFR* owner) {
     auto* base=owner?owner->GetBaseObject():nullptr;
@@ -130,12 +134,12 @@ void AddMesh(RE::BSGeometry& geometry,RE::TESObjectREFR* owner,Walk& w,Snow snow
     if(owner)if(const auto* base=owner->GetBaseObject();base&&(base->Is(RE::FormType::Tree)||base->Is(RE::FormType::Flora)))plant=true;
     if(tested&&plant) {++w.stats->cards;return;}
     std::uint8_t rule=0;bool under=false;
-    if(w.textures)if(const auto path=DiffuseTexture(*lighting);!path.empty()) {
+    if(w.textures)if(const char* path=DiffuseTexture(*lighting,w)) {
         const bool shows=multipass||lighting->flags.any(Flag::kProjectedUV,Flag::kSnow,Flag::kMultiIndexSnow);
         under=SeasonsOnMeshes()&&(snow==Snow::All||(snow==Snow::Shapes&&shows));
-        auto [it,added]=w.textures->try_emplace(NormalizeTexturePath(path)+(under?" (under Seasons of Skyrim's snow)":""));
-        if(added) {it->second.rule=MeshRuleOf(path,under);it->second.model=ModelOf(owner);it->second.cutout=tested;}
-        rule=it->second.rule;
+        const auto [texture,added]=w.textures->Take(path,under);
+        if(added) {texture->rule=MeshRuleOf(path,under);texture->model=ModelOf(owner);texture->cutout=tested;}
+        rule=texture->rule;
     }
     if(rule&&MeshBlacklistSet()&&Blacklisted(owner,w)) {rule=0;++w.stats->blacklisted;}
     if(tested&&!rule) {++w.stats->cards;return;}
@@ -270,7 +274,7 @@ unsigned SceneCapture::BareCells() const {
     return static_cast<unsigned>(std::count_if(cells_.begin(),cells_.end(),[](const auto& entry){return entry.second.bare;}));
 }
 unsigned SceneCapture::TexturesRuled() const {
-    return static_cast<unsigned>(std::count_if(textures_.begin(),textures_.end(),[](const auto& entry){return entry.second.rule!=0;}));
+    return static_cast<unsigned>(std::count_if(textures_.All().begin(),textures_.All().end(),[](const auto& entry){return entry.second.rule!=0;}));
 }
 static_assert(SceneCapture::kSharedSlices==25&&SceneCapture::kSharedGrid==5,"SharedTiles and GrassView.h v3 hold a 5 x 5 grid and 25 slices");
 SharedTiles SceneCapture::Shared() const {
@@ -290,7 +294,7 @@ unsigned SceneCapture::SharedFilled() const {
 }
 std::vector<std::pair<std::string,SeenTexture>> SceneCapture::TakeUnlisted() {
     std::vector<std::pair<std::string,SeenTexture>> out;
-    for(auto& [path,texture]:textures_)if(!texture.listed) {texture.listed=true;out.emplace_back(path,texture);}
+    for(auto& [path,texture]:textures_.All())if(!texture.listed) {texture.listed=true;out.emplace_back(path,texture);}
     return out;
 }
 void SceneCapture::Update(ID3D11Device* device,ID3D11DeviceContext* context,float time,float centerX,float centerY,float centerZ,std::uint64_t worldspace,SceneTops& tops,std::string& error) {
@@ -322,6 +326,7 @@ void SceneCapture::Update(ID3D11Device* device,ID3D11DeviceContext* context,floa
         stats_.worstCollectMs=std::max(stats_.worstCollectMs,stats_.collectMs);
         if(stats_.collectMs>2)++stats_.slowReadbacks;
         stats_.worstMapMs=gpu_.WorstMapMs();stats_.worstReadMs=gpu_.WorstReadMs();stats_.worstConvertMs=gpu_.WorstConvertMs();
+        stats_.failedReads=gpu_.FailedMaps();stats_.lastReadError=gpu_.LastFailure();
     }
     std::vector<std::pair<SceneTops::CellKey,RE::TESObjectCELL*>> loaded;
     if(auto* tes=RE::TES::GetSingleton();tes&&tes->gridCells) {
@@ -386,14 +391,16 @@ void SceneCapture::Update(ID3D11Device* device,ID3D11DeviceContext* context,floa
         if(pick) {
             const auto key=*pick;
             const auto started=std::chrono::steady_clock::now();
-            std::vector<CaptureMesh> meshes;std::unordered_set<const void*> seen,cellRoots;
+            std::vector<CaptureMesh> meshes;meshes.reserve(cells_[key].lastMeshes);
+            auto& seen=seen_;auto& cellRoots=cellRoots_;seen.clear();cellRoots.clear();
+            std::unordered_map<RE::FormID,RE::BGSTextureSet*> seasonSets;
             for(const auto& [cellKey,cell]:loaded)if(const auto* data=cell->GetRuntimeData().loadedData;data&&data->cell3D)cellRoots.insert(data->cell3D.get());
             const float x0=static_cast<float>(key.x)*SceneTops::kCell,y0=static_cast<float>(key.y)*SceneTops::kCell,margin=2*SceneTops::kTexel;
             SceneCaptureStats walkStats=stats_;
             walkStats.fromObjectRoot=walkStats.fromCells=walkStats.cards=walkStats.unlit=walkStats.skinned=walkStats.otherShapes=walkStats.noBuffers=walkStats.decals=walkStats.unowned=walkStats.actors=walkStats.hidden=0;
             walkStats.visited=walkStats.pruned=walkStats.halfMeshes=walkStats.badLayouts=walkStats.ruled=walkStats.plants=walkStats.multipass=walkStats.seasonsSnow=walkStats.cutouts=walkStats.cutoutsWaiting=walkStats.blacklisted=walkStats.land=0;
             Walk w{x0-margin,y0-margin,x0+SceneTops::kCell+margin,y0+SceneTops::kCell+margin,x0,y0,centerZ,&meshes,&seen,&walkStats,&walkStats.fromObjectRoot,&cellRoots};
-            if(MeshTexturesWanted()) {w.textures=&textures_;w.seasonsSnow=SeasonsSnowsHere();}
+            if(MeshTexturesWanted()) {w.textures=&textures_;w.seasonSets=&seasonSets;w.seasonsSnow=SeasonsSnowsHere();}
             auto* objRoot=[]()->RE::NiNode* {auto* tes=RE::TES::GetSingleton();return tes?tes->objRoot:nullptr;}();
             if(objRoot)WalkNode(objRoot,nullptr,w,0);
             auto nearby=[&](SceneTops::CellKey other) {return std::abs(other.x-key.x)<=1&&std::abs(other.y-key.y)<=1;};

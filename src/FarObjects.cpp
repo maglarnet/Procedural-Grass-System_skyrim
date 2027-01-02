@@ -11,8 +11,7 @@ namespace NMN::Grass {
 namespace {
 struct LodWalk {
     float minX{},minY{},maxX{},maxY{};
-    float originX{},originY{},baseZ{};
-    std::vector<CaptureMesh>* out{};FarObjectStats* stats{};std::map<std::string,unsigned>* names{},*hiddenNames{};
+    std::vector<RE::BSGeometry*>* out{};FarObjectStats* stats{};
     std::uint64_t hash{0xcbf29ce484222325ull};
 };
 void Mix(std::uint64_t& hash,std::uint64_t value) {for(int i=0;i<8;++i) {hash^=(value>>(8*i))&0xFF;hash*=0x100000001b3ull;}}
@@ -40,22 +39,25 @@ bool LodObjectShape(RE::BSGeometry& geometry) {
     auto* lighting=netimmerse_cast<RE::BSLightingShaderProperty*>(geometry.GetGeometryRuntimeData().shaderProperty.get());
     return lighting&&lighting->flags.any(Flag::kLODObjects,Flag::kHDLODObjects);
 }
-void TallyHidden(RE::NiAVObject* object,LodWalk& w,unsigned depth) {
-    if(!object||depth>64)return;
-    if(auto* node=object->AsNode()) {for(auto& child:node->GetChildren())if(child)TallyHidden(child.get(),w,depth+1);return;}
-    if(auto* geometry=object->AsGeometry();geometry&&LodObjectShape(*geometry))++(*w.hiddenNames)[NameKey(*geometry)];
-}
-void AddLodShape(RE::BSGeometry& geometry,LodWalk& w,LodKind kind) {
+bool DrawnKind(RE::BSGeometry& geometry) {
     using Type=RE::BSGeometry::Type;
     const auto type=geometry.GetType();
-    if(type!=Type::kTriShape&&type!=Type::kSubIndexTriShape) {++w.stats->otherKinds;return;}
+    return (type==Type::kTriShape||type==Type::kSubIndexTriShape)&&!geometry.GetGeometryRuntimeData().skinInstance;
+}
+// Only the log asks for the names, so they are counted in a walk of their own (FarObjects::WantNames).
+void TallyNames(RE::NiAVObject* object,std::map<std::string,unsigned>& names,std::map<std::string,unsigned>& hiddenNames,unsigned depth,bool hidden) {
+    if(!object||depth>64)return;
+    hidden=hidden||object->GetFlags().any(RE::NiAVObject::Flag::kHidden);
+    if(auto* node=object->AsNode()) {for(auto& child:node->GetChildren())if(child)TallyNames(child.get(),names,hiddenNames,depth+1,hidden);return;}
+    if(auto* geometry=object->AsGeometry();geometry&&(hidden||DrawnKind(*geometry))&&LodObjectShape(*geometry))++(hidden?hiddenNames:names)[NameKey(*geometry)];
+}
+void AddLodShape(RE::BSGeometry& geometry,LodWalk& w,LodKind kind) {
+    if(!DrawnKind(geometry)) {++w.stats->otherKinds;return;}
     auto& data=geometry.GetGeometryRuntimeData();
-    if(data.skinInstance) {++w.stats->otherKinds;return;}
     using Flag=RE::BSShaderProperty::EShaderPropertyFlag;
     auto* lighting=netimmerse_cast<RE::BSLightingShaderProperty*>(data.shaderProperty.get());
     if(!lighting) {++w.stats->otherKinds;return;}
     if(!lighting->flags.any(Flag::kLODObjects,Flag::kHDLODObjects)) {if(lighting->flags.any(Flag::kLODLandscape))++w.stats->terrain;else ++w.stats->otherKinds;return;}
-    ++(*w.names)[NameKey(geometry)];
     kind=KindOf(NameOf(&geometry),kind);
     if(kind==LodKind::Trees) {++w.stats->treeLod;return;}
     if(kind==LodKind::Grass) {++w.stats->grassLod;return;}
@@ -71,22 +73,29 @@ void AddLodShape(RE::BSGeometry& geometry,LodWalk& w,LodKind kind) {
     std::uint64_t desc{};std::memcpy(&desc,&data.vertexDesc,sizeof(desc));
     const auto layout=DecodeVertexDesc(desc);
     if(!layout.valid||!triangles) {++w.stats->badLayouts;return;}
+    Mix(w.hash,reinterpret_cast<std::uintptr_t>(&geometry));Mix(w.hash,triangles);
+    w.stats->triangles+=triangles;
+    w.out->push_back(&geometry);
+}
+// Only for a shape AddLodShape let through, in the same update.
+CaptureMesh MeshOf(RE::BSGeometry& geometry,float originX,float originY,float baseZ) {
+    auto& data=geometry.GetGeometryRuntimeData();const auto* renderer=data.rendererData;
+    std::uint64_t desc{};std::memcpy(&desc,&data.vertexDesc,sizeof(desc));
+    const auto layout=DecodeVertexDesc(desc);const unsigned triangles=geometry.AsTriShape()->GetTrishapeRuntimeData().triangleCount;
     CaptureMesh mesh;
     mesh.vertices=reinterpret_cast<ID3D11Buffer*>(renderer->vertexBuffer);mesh.indices=reinterpret_cast<ID3D11Buffer*>(renderer->indexBuffer);
     mesh.stride=layout.stride;mesh.positionOffset=0;mesh.indexCount=triangles*3;mesh.halfPositions=!layout.fullPrecision;
     const auto& t=geometry.world;const float s=t.scale;
-    const float origin[3]{w.originX,w.originY,w.baseZ};const float translate[3]{t.translate.x,t.translate.y,t.translate.z};
+    const float origin[3]{originX,originY,baseZ};const float translate[3]{t.translate.x,t.translate.y,t.translate.z};
     for(int r=0;r<3;++r) {
         mesh.rows[r*4+0]=t.rotate.entry[r][0]*s;mesh.rows[r*4+1]=t.rotate.entry[r][1]*s;mesh.rows[r*4+2]=t.rotate.entry[r][2]*s;
         mesh.rows[r*4+3]=translate[r]-origin[r];
     }
-    Mix(w.hash,reinterpret_cast<std::uintptr_t>(&geometry));Mix(w.hash,triangles);
-    w.stats->triangles+=triangles;
-    w.out->push_back(std::move(mesh));
+    return mesh;
 }
 void WalkLod(RE::NiAVObject* object,LodWalk& w,unsigned depth,LodKind kind) {
     if(!object||depth>64)return;
-    if(object->GetFlags().any(RE::NiAVObject::Flag::kHidden)) {++w.stats->hidden;TallyHidden(object,w,depth);return;}
+    if(object->GetFlags().any(RE::NiAVObject::Flag::kHidden)) {++w.stats->hidden;return;}
     if(auto* node=object->AsNode()) {
         kind=KindOf(NameOf(node),kind);
         for(auto& child:node->GetChildren())if(child)WalkLod(child.get(),w,depth+1,kind);
@@ -121,14 +130,21 @@ void FarObjects::Update(ID3D11Device* device,ID3D11DeviceContext* context,float 
         const auto started=std::chrono::steady_clock::now();
         FarObjectStats walk=stats_;
         walk.shapes=walk.triangles=walk.treeLod=walk.grassLod=walk.terrain=walk.otherKinds=walk.outside=walk.badLayouts=walk.hidden=0;
-        std::vector<CaptureMesh> meshes;std::map<std::string,unsigned> names,hiddenNames;
+        shapes_.clear();
         const float x0=static_cast<float>(originX)*cell,y0=static_cast<float>(originY)*cell;
-        LodWalk w{x0,y0,x0+FarObjectMap::kExtent,y0+FarObjectMap::kExtent,x0,y0,centerZ,&meshes,&walk,&names,&hiddenNames};
-        if(auto* tes=RE::TES::GetSingleton();tes&&tes->lodLandRoot)WalkLod(tes->lodLandRoot,w,0,LodKind::Objects);
-        walk.shapes=static_cast<unsigned>(meshes.size());walk.names=NameList(names);walk.hiddenNames=NameList(hiddenNames);
+        LodWalk w{x0,y0,x0+FarObjectMap::kExtent,y0+FarObjectMap::kExtent,&shapes_,&walk};
+        auto* tes=RE::TES::GetSingleton();auto* root=tes?tes->lodLandRoot:nullptr;
+        if(root)WalkLod(root,w,0,LodKind::Objects);
+        walk.shapes=static_cast<unsigned>(shapes_.size());
+        if(namesWanted_) {
+            std::map<std::string,unsigned> names,hiddenNames;if(root)TallyNames(root,names,hiddenNames,0,false);
+            walk.names=NameList(names);walk.hiddenNames=NameList(hiddenNames);namesWanted_=false;
+        }
         walk.walkMs=Since(started);walk.worstWalkMs=std::max(walk.worstWalkMs,walk.walkMs);
         if(recentre||w.hash!=lodHash_) {
             const auto drawing=std::chrono::steady_clock::now();
+            std::vector<CaptureMesh> meshes;meshes.reserve(shapes_.size());
+            for(auto* shape:shapes_)meshes.push_back(MeshOf(*shape,x0,y0,centerZ));
             gpu_.Draw(context,meshes);
             walk.drawMs=Since(drawing);walk.worstDrawMs=std::max(walk.worstDrawMs,walk.drawMs);
             ++walk.draws;if(recentre)++walk.recentred;else ++walk.lodChanged;

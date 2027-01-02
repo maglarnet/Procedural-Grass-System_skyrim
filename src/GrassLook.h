@@ -16,7 +16,7 @@ inline constexpr std::array<std::string_view,32> kLookKeys{
     "NMN_RootColor","NMN_TipColor","NMN_DryRootColor","NMN_DryTipColor",
     "NMN_DryGrassMix","NMN_ColorPatches","NMN_ColorVariation","NMN_RootShade","NMN_Sheen","NMN_Translucency",
     "NMN_SeedHeads","NMN_HeadLength","NMN_HeadWidth","NMN_StemWidth","NMN_HeadColor","NMN_DryHeadColor","NMN_Stiffness"};
-inline constexpr std::array<std::string_view,94> kLightKeys{
+inline constexpr std::array<std::string_view,108> kLightKeys{
     "NMN_GrassLook","NMN_GrassRules","NMN_AreaStyles","NMN_WorkFolder","NMN_Curvature","NMN_CurvatureVariation","NMN_BendAtTip","NMN_Taper","NMN_TipWidth","NMN_Twist",
     "NMN_SeedHeads","NMN_HeadLength","NMN_HeadWidth","NMN_StemWidth","NMN_HeadColor","NMN_DryHeadColor","NMN_Stiffness",
     "NMN_RootColor","NMN_TipColor","NMN_DryRootColor","NMN_DryTipColor",
@@ -33,7 +33,9 @@ inline constexpr std::array<std::string_view,94> kLightKeys{
     "NMN_GrassGameLight","NMN_GameFog","NMN_TreeCardSeasons","NMN_TreeCards",
     "NMN_Enabled","NMN_Season","NMN_BloodAmount","NMN_BloodSeconds",
     "NMN_ContactPush","NMN_ContactPushReach","NMN_ContactPushWobble","NMN_ContactPushSpread","NMN_ContactMess","NMN_ContactPlantEase",
-    "NMN_ContactLandings","NMN_BluntSwings","NMN_HideNearTrees","NMN_BlastTrails","NMN_ShoutTrailHeight"};
+    "NMN_ContactLandings","NMN_BluntSwings","NMN_HideNearTrees","NMN_BlastTrails","NMN_ShoutTrailHeight",
+    "NMN_DrawStage","NMN_DepthPassTiers","NMN_ColourBeforeEffects","NMN_MotionVectors","NMN_GrassShadows","NMN_Shadows","NMN_ShadowStrength",
+    "NMN_UseSkyLighting","NMN_UseSkyFog","NMN_DebugLOD","NMN_BladeRound","NMN_RainWetness","NMN_WetDryHours","NMN_WetnessTest"};
 struct LinearColour {float r{},g{},b{};};
 inline constexpr LinearColour kRootGreen{0.035f,0.07f,0.012f},kRootDry{0.16f,0.11f,0.028f};
 inline constexpr LinearColour kTipGreen{0.18f,0.27f,0.05f},kTipDry{0.42f,0.32f,0.13f};

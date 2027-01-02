@@ -81,6 +81,8 @@ Texture2D<uint> MarksCutVelocity : register(t20);
 struct GrassEvent {float3 position;uint kind;float4 size;float3 colour;uint seed;float3 velocity;float reserved;};
 Texture2D<uint> BloodEnd : register(t22);
 Texture2D<uint> BloodMade : register(t23);
+// The passes sampling shadows never read Tiles, so they can use its slot.
+Texture2DArray<float> SunShadowRest : register(t1);
 Texture2DArray<float> SunShadowMap : register(t21);
 SamplerComparisonState SunShadowCompare : register(s0);
 RWStructuredBuffer<GrassEvent> Events : register(u3);
@@ -326,7 +328,10 @@ int ShadowCascade(float3 p,out float lift) {
 }
 float SunIn(float3 p,uint c,float lift) {
     const float3 t=mul(float4(p-Adjust.xyz+ShadowLight.xyz*lift,1),ShadowProj[c]).xyz;
-    return lerp(1.0,SunShadowMap.SampleCmpLevelZero(SunShadowCompare,float3(t.xy,(float)c),t.z-0.0002),ShadowTexel.w);
+    float lit;
+    [branch] if(c==0)lit=SunShadowMap.SampleCmpLevelZero(SunShadowCompare,float3(t.xy,0),t.z-0.0002);
+    else lit=SunShadowRest.SampleCmpLevelZero(SunShadowCompare,float3(t.xy,(float)c),t.z-0.0002);
+    return lerp(1.0,lit,ShadowTexel.w);
 }
 uint BladeShade(Blade b,uint c,float lift) {
     const float root=SunIn(b.root+float3(0,0,0.2*b.height),c,lift),tip=SunIn(b.root+float3(0,0,0.95*b.height),c,lift);
