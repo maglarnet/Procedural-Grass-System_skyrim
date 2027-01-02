@@ -16,7 +16,7 @@ target_link_libraries(NMN_FarPlacement PUBLIC NMN_GrassCore)
 target_compile_options(NMN_FarPlacement PRIVATE /W4 /permissive- /EHsc)
 
 # Everything drawn or computed on the graphics card.
-add_library(NMN_GrassGPU STATIC src/GrassPipeline.cpp src/MeshPlantDraw.cpp src/GrassSelection.cpp src/GrassTelemetry.cpp src/GrassPrograms.cpp src/ShaderCache.cpp src/EarlyGrass.cpp src/HeightCapture.cpp src/FarObjectMap.cpp src/FarGround.cpp src/ContactGpu.cpp src/MarksGpu.cpp src/BloodGpu.cpp src/SurfaceAtlas.cpp src/DdsImage.cpp src/TreeCards.cpp src/TreeCrowns.cpp)
+add_library(NMN_GrassGPU STATIC src/GrassPipeline.cpp src/PlantMarks.cpp src/MeshPlantDraw.cpp src/GrassSelection.cpp src/GrassTelemetry.cpp src/GrassPrograms.cpp src/ShaderCache.cpp src/EarlyGrass.cpp src/HeightCapture.cpp src/FarObjectMap.cpp src/FarGround.cpp src/ContactGpu.cpp src/MarksGpu.cpp src/BloodGpu.cpp src/SurfaceAtlas.cpp src/DdsImage.cpp src/TreeCards.cpp src/TreeCrowns.cpp)
 target_include_directories(NMN_GrassGPU PUBLIC src)
 # The version names the shader cache's folder.
 target_compile_definitions(NMN_GrassGPU PUBLIC NOMINMAX WIN32_LEAN_AND_MEAN PRIVATE NMN_GRASS_VERSION="${NMN_GrassSystem_VERSION}")

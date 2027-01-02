@@ -5,6 +5,7 @@
 #include "BloodShaders.h"
 #include "PlantSunShaders.h"
 #include "PlantBendShaders.h"
+#include "PlantAtlasShaders.h"
 namespace NMN::Grass {
 inline constexpr char PlantSource[]=R"hlsl(
 cbuffer NMN_Frame : register(b0) {
@@ -119,6 +120,7 @@ Varying PlantVS(uint vertex:SV_VertexID,uint instance:SV_InstanceID) {
     return o;
 }
 #ifdef NMN_PLANT_TEXTURE
+)hlsl" NMN_PLANT_ATLAS_HLSL R"hlsl(
 Texture2D<float4> PlantTexture : register(t5);
 SamplerState PlantSampler : register(s1);
 float3x3 PlantFrame(float3 n,float3 p,float2 uv) {
@@ -137,14 +139,19 @@ Output PlantPS(Varying input,bool front:SV_IsFrontFace) {
     const float n=frac(52.9829189*frac(dot(input.position.xy,float2(0.06711056,0.00583715))));
     if(n<input.dither.x||n>=input.dither.y)discard;
 #ifdef NMN_PLANT_TEXTURE
-    float texWidth,texHeight;PlantTexture.GetDimensions(texWidth,texHeight);
-    const float3 mark=PlantTexture.Load(int3(0,int(texHeight)-1,0)).xyz*2-1;
-    const float complex=abs(length(mark)-1)<0.03?1:0;
+    // PlantSpare holds width and height. A negative width marks an atlas, zero means the answer is pending.
+    float2 size=float2(abs(PlantSpare.x),PlantSpare.y);
+    float complex=PlantSpare.x<0?1:0;
+    [branch] if(size.x<0.5) {
+        float texWidth,texHeight;PlantTexture.GetDimensions(texWidth,texHeight);size=float2(texWidth,texHeight);
+        complex=PlantAtlas(PlantTexture,size);
+    }
     const float2 uv=float2(input.surface.x,input.surface.y*lerp(1,0.5,complex));
     const float4 texel=PlantTexture.Sample(PlantSampler,uv);
-    const float4 mappedTexel=PlantTexture.Sample(PlantSampler,float2(input.surface.x,0.5+input.surface.y*0.5));
+    float4 mappedTexel=0;
+    [branch] if(PlantSpare.x<=0)mappedTexel=PlantTexture.Sample(PlantSampler,float2(input.surface.x,0.5+input.surface.y*0.5));
     const float3 mapped=mappedTexel.xyz*2-1;
-    const float2 dx=ddx_coarse(uv)*float2(texWidth,texHeight),dy=ddy_coarse(uv)*float2(texWidth,texHeight);
+    const float2 dx=ddx_coarse(uv)*size,dy=ddy_coarse(uv)*size;
     const float level=0.5*log2(max(max(dot(dx,dx),dot(dy,dy)),1e-8));
     if(texel.a*(1+max(level,0)*0.25)<PlantAlpha)discard;
 #endif

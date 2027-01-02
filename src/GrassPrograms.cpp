@@ -6,6 +6,7 @@
 #include "FarGroundShaders.h"
 #include "ContactShaders.h"
 #include "PlantShaders.h"
+#include "PlantMarks.h"
 #include "MeshPlantShaders.h"
 #include "MarksShaders.h"
 #include "BloodShaders.h"
@@ -52,6 +53,7 @@ bool BuildPrograms(ShaderCache& cache,Programs& programs,std::string& error) {
         const D3D_SHADER_MACRO texture[]{{"NMN_PLANT_TEXTURE","1"},{nullptr,nullptr}};
         if(!compile(PlantSource,"NMN_GrassPlants.hlsl","PlantPS","ps_5_0",flags|D3DCOMPILE_OPTIMIZATION_LEVEL3,programs.plantPixelTextured,texture))return false;
     }
+    if(!compile(PlantMarkSource,"NMN_GrassPlantMarks.hlsl","MarkCS","cs_5_0",flags,programs.plantMark))return false;
     if(!compile(MeshPlantSource,"NMN_GrassMeshPlants.hlsl","MeshVS","vs_5_0",flags|D3DCOMPILE_OPTIMIZATION_LEVEL3,programs.meshVertex)||
        !compile(MeshPlantSource,"NMN_GrassMeshPlants.hlsl","MeshPS","ps_5_0",flags|D3DCOMPILE_OPTIMIZATION_LEVEL3,programs.meshPixel))return false;
     if(!compile(TreeCardSource,"NMN_GrassTreeCards.hlsl","CardVS","vs_5_0",flags|D3DCOMPILE_OPTIMIZATION_LEVEL3,programs.cardVertex)||

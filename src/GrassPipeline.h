@@ -4,6 +4,7 @@
 #include "GrassSelection.h"
 #include "GrassTelemetry.h"
 #include "PlantFile.h"
+#include "PlantMarks.h"
 #include "MeshPlantDraw.h"
 #include <d3d11.h>
 #include <wrl/client.h>
@@ -144,6 +145,7 @@ private:
     Microsoft::WRL::ComPtr<ID3D11VertexShader> plantVs_;Microsoft::WRL::ComPtr<ID3D11PixelShader> plantPs_;
     Microsoft::WRL::ComPtr<ID3D11PixelShader> plantPsTextured_;Microsoft::WRL::ComPtr<ID3D11SamplerState> plantSampler_;
     std::vector<ID3D11ShaderResourceView*> plantTextures_;
+    PlantMarks plantMarks_;
     Microsoft::WRL::ComPtr<ID3D11Buffer> plantVertices_,plantTable_,plantDraw_;
     Microsoft::WRL::ComPtr<ID3D11ShaderResourceView> plantVerticesSrv_,plantTableSrv_;
     Microsoft::WRL::ComPtr<ID3D11ShaderResourceView> plantShadowMap_;ShadowFrame plantShadow_{};
