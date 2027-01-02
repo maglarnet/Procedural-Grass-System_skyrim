@@ -10,6 +10,13 @@
 
 namespace NMN::Grass {
 using Microsoft::WRL::ComPtr;
+#ifdef NMN_TEST_OUTPUT
+void DrawIndirect(ID3D11DeviceContext* context,ID3D11Buffer* args,UINT offset);
+#else
+static void DrawIndirect(ID3D11DeviceContext* context,ID3D11Buffer* args,UINT offset) {
+    context->DrawInstancedIndirect(args,offset);
+}
+#endif
 namespace {
 void Name(ID3D11DeviceChild* object,const char* name) { if(object) object->SetPrivateData(WKPDID_D3DDebugObjectName,static_cast<UINT>(std::strlen(name)),name); }
 bool Check(HRESULT hr,const char* step,std::string& error) {
@@ -55,12 +62,21 @@ bool Pipeline::Create(ID3D11Device* device,unsigned capacity,std::string& error)
         if(!Check(device->CreateDepthStencilState(&depth,&depth_[r]),"Create depth",error)) return false;
         Name(depth_[r].Get(),r?"NMN_Grass.DepthReversed":"NMN_Grass.DepthForward");
     }
+    {
+        D3D11_DEPTH_STENCIL_DESC depth{};depth.DepthEnable=TRUE;depth.DepthWriteMask=D3D11_DEPTH_WRITE_MASK_ZERO;depth.DepthFunc=D3D11_COMPARISON_EQUAL;
+        if(!Check(device->CreateDepthStencilState(&depth,&depthEqual_),"Create equal depth",error))return false;
+        Name(depthEqual_.Get(),"NMN_Grass.DepthEqual");
+    }
     Name(vs_.Get(),"NMN_Grass.VS");Name(ps_.Get(),"NMN_Grass.PS");Name(instances_.Get(),"NMN_Grass.Instances");Name(srv_.Get(),"NMN_Grass.InstancesSRV");
     Name(constants_.Get(),"NMN_Grass.FrameCB");Name(raster_.Get(),"NMN_Grass.Raster");Name(blend_.Get(),"NMN_Grass.Blend");Name(farBlend_.Get(),"NMN_Grass.FarBlend");
     const auto& plantVertex=programs->plantVertex;const auto& plantPixel=programs->plantPixel;
     if(!Check(device->CreateVertexShader(plantVertex->GetBufferPointer(),plantVertex->GetBufferSize(),nullptr,&plantVs_),"Create plant VS",error)||
        !Check(device->CreatePixelShader(plantPixel->GetBufferPointer(),plantPixel->GetBufferSize(),nullptr,&plantPs_),"Create plant PS",error))return false;
     {
+        const auto& bare=programs->plantPixelDepth;const auto& cut=programs->plantPixelDepthTextured;
+        if(!Check(device->CreatePixelShader(bare->GetBufferPointer(),bare->GetBufferSize(),nullptr,&plantPsDepth_),"Create plant depth PS",error)||
+           !Check(device->CreatePixelShader(cut->GetBufferPointer(),cut->GetBufferSize(),nullptr,&plantPsDepthTextured_),"Create textured plant depth PS",error))return false;
+        Name(plantPsDepth_.Get(),"NMN_Grass.PlantDepthPS");Name(plantPsDepthTextured_.Get(),"NMN_Grass.PlantDepthTexturedPS");
         const auto& textured=programs->plantPixelTextured;
         if(!Check(device->CreatePixelShader(textured->GetBufferPointer(),textured->GetBufferSize(),nullptr,&plantPsTextured_),"Create textured plant PS",error))return false;
         D3D11_SAMPLER_DESC sampler{};sampler.Filter=D3D11_FILTER_ANISOTROPIC;sampler.MaxAnisotropy=8;
@@ -192,14 +208,16 @@ bool Pipeline::UpdatePlants(ID3D11DeviceContext* context,std::string& error) {
     selection_.SetPlants(plantTableSrv_.Get(),static_cast<unsigned>(plants));
     return true;
 }
-bool Pipeline::DrawPlants(ID3D11DeviceContext* context,const View& view,const Constants& input,std::string& error) {
+bool Pipeline::DrawPlants(ID3D11DeviceContext* context,const View& view,const Constants& input,bool depthOnly,std::string& error) {
     if(!selection_.PlantsOn()||!uploadedPlants_||!plantVerticesSrv_)return true;
     auto constants=input;constants.lod=0;
+    if(depthOnly)constants.motion[1]=0;
     constants.lodDistances[0]=limits_.nearEnd;constants.lodDistances[1]=limits_.middleEnd;constants.lodDistances[2]=limits_.farEnd;
     constants.camera[0]=view.position.x;constants.camera[1]=view.position.y;constants.camera[2]=view.position.z;
     if(!BindConstants(context,constants,error))return false;
     const float factors[4]{};context->OMSetBlendState(blend_.Get(),factors,~0u);
-    context->VSSetShader(plantVs_.Get(),nullptr,0);context->PSSetShader(plantPs_.Get(),nullptr,0);
+    auto* bare=depthOnly?plantPsDepth_.Get():plantPs_.Get();auto* cut=depthOnly?plantPsDepthTextured_.Get():plantPsTextured_.Get();
+    context->VSSetShader(plantVs_.Get(),nullptr,0);context->PSSetShader(bare,nullptr,0);
     ID3D11ShaderResourceView* srvs[]{plantVerticesSrv_.Get(),selection_.PlantInstances(),selection_.PlantOffsets(),plantTableSrv_.Get()};
     context->VSSetShaderResources(0,4,srvs);
     auto* cb=plantDraw_.Get();context->VSSetConstantBuffers(1,1,&cb);context->PSSetConstantBuffers(1,1,&cb);
@@ -216,7 +234,7 @@ bool Pipeline::DrawPlants(ID3D11DeviceContext* context,const View& view,const Co
         ID3D11ShaderResourceView* texture=textured&&p<plantTextures_.size()?plantTextures_[p]:nullptr;
         if(textured&&!texture)continue;
         if(textured!=texturedBound||textured) {
-            context->PSSetShader(textured?plantPsTextured_.Get():plantPs_.Get(),nullptr,0);
+            context->PSSetShader(textured?cut:bare,nullptr,0);
             context->PSSetShaderResources(5,1,&texture);texturedBound=textured;
         }
         float alpha=textured?uploadedPlants_->plants[p].alpha:0.0f;std::uint32_t alphaBits;std::memcpy(&alphaBits,&alpha,4);
@@ -228,7 +246,7 @@ bool Pipeline::DrawPlants(ID3D11DeviceContext* context,const View& view,const Co
             D3D11_MAPPED_SUBRESOURCE mapped{};
             if(FAILED(context->Map(plantDraw_.Get(),0,D3D11_MAP_WRITE_DISCARD,0,&mapped))) {error="NMN: Map plant draw constants failed";return false;}
             std::memcpy(mapped.pData,draw,sizeof(draw));context->Unmap(plantDraw_.Get(),0);
-            context->DrawInstancedIndirect(selection_.PlantArguments(),(draw[0])*16);++plantDraws_;
+            DrawIndirect(context,selection_.PlantArguments(),(draw[0])*16);++plantDraws_;
         }
     }
     ID3D11ShaderResourceView* none[4]{};context->VSSetShaderResources(0,4,none);context->PSSetShaderResources(5,1,none);
@@ -342,10 +360,10 @@ bool Pipeline::Ready(ID3D11DeviceContext* context,ID3D11RenderTargetView* color,
     return true;
 }
 bool Pipeline::DrawSelected(ID3D11DeviceContext* context,ID3D11RenderTargetView* color,ID3D11DepthStencilView* depth,
-    const View& view,const Constants& input,bool reversed,std::string& error,const D3D11_VIEWPORT* viewport) {
+    const View& view,const Constants& input,bool reversed,std::string& error,const D3D11_VIEWPORT* viewport,bool secondEye) {
     if(!context||!color||!depth||!selectionReady_)return true;
     if(selection_.RootCount()==0)return true;
-    return RunAndDraw(context,color,depth,view,input,reversed,error,DrawPass::ColourOnly,viewport);
+    return RunAndDraw(context,color,depth,view,input,reversed,error,DrawPass::ColourOnly,viewport,secondEye);
 }
 bool Pipeline::DrawGenerated(ID3D11DeviceContext* context,ID3D11RenderTargetView* color,ID3D11DepthStencilView* depth,
     const World& world,const View& view,const Constants& input,bool reversed,std::string& error,DrawPass pass,const D3D11_VIEWPORT* viewport) {
@@ -395,7 +413,10 @@ bool Pipeline::DrawStaged(ID3D11DeviceContext* context,ID3D11RenderTargetView* c
 bool Pipeline::RunAndDraw(ID3D11DeviceContext* context,ID3D11RenderTargetView* color,ID3D11DepthStencilView* depth,
     const View& view,const Constants& input,bool reversed,std::string& error,DrawPass pass,const D3D11_VIEWPORT* viewport,bool again) {
     const bool select=pass!=DrawPass::ColourOnly&&!again;
-    if(select)telemetry_.Poll(context);
+    if(select) {
+        earlyDepth_[0].tiers=earlyDepth_[1].tiers=0;
+        telemetry_.Poll(context);
+    }
     StateGuard restore(context);
     context->SetPredication(nullptr,FALSE);
     if(viewport)context->RSSetViewports(1,viewport);
@@ -406,26 +427,44 @@ bool Pipeline::RunAndDraw(ID3D11DeviceContext* context,ID3D11RenderTargetView* c
         telemetry_.SelectionDone(context);
     }
     const bool depthOnly=pass==DrawPass::DepthOnly;
+    const unsigned tiers=depthOnly?EarlyTiers(limits_,depthTiers_):4;
+    auto constants=input;
+    constants.lodDistances[0]=limits_.nearEnd;constants.lodDistances[1]=limits_.middleEnd;constants.lodDistances[2]=limits_.farEnd;
+    constants.shape[2]=limits_.fourthStart;
+    constants.camera[0]=view.position.x;constants.camera[1]=view.position.y;constants.camera[2]=view.position.z;
+    auto& early=earlyDepth_[again?1:0];
+    unsigned equal=0;
+    if(pass!=DrawPass::Full) {
+        D3D11_VIEWPORT port{};UINT count=1;
+        if(viewport)port=*viewport;else context->RSGetViewports(&count,&port);
+        if(depthOnly) {
+            early={0,depth,port,reversed,constants};
+            constants.motion[1]=0;
+        } else {
+            const unsigned written=std::exchange(early.tiers,0u);
+            if(written&&early.target==depth&&early.reversed==reversed&&std::memcmp(&early.viewport,&port,sizeof(port))==0&&
+               std::memcmp(&early.constants,&constants,sizeof(constants))==0)equal=written;
+        }
+    }
     Bind(context,depthOnly?nullptr:color,depth,reversed);BindSurface(context);
     if(depthOnly)context->PSSetShader(nullptr,nullptr,0);
     ID3D11ShaderResourceView* srvs[]{selection_.Blades(),selection_.StatisticsSRV(),speciesSrv_.Get()};context->VSSetShaderResources(0,3,srvs);
     context->PSSetShaderResources(2,1,&srvs[2]);
     bool success=true;
-    for(unsigned lod=0;lod<4;++lod) {
-        if(depthOnly&&(lod==3||lod>=depthTiers_))continue;
-        auto constants=input;constants.lod=static_cast<float>(lod);
-        constants.lodDistances[0]=limits_.nearEnd;constants.lodDistances[1]=limits_.middleEnd;constants.lodDistances[2]=limits_.farEnd;
-        constants.shape[2]=limits_.fourthStart;
-        constants.camera[0]=view.position.x;constants.camera[1]=view.position.y;constants.camera[2]=view.position.z;
+    // Use the same vertex shader in both passes so the depth agrees down to the last bit.
+    if(equal)context->OMSetDepthStencilState(depthEqual_.Get(),0);
+    for(unsigned lod=0;lod<tiers;++lod) {
+        if(equal&&lod==equal)context->OMSetDepthStencilState(depth_[reversed?1:0].Get(),0);
+        constants.lod=static_cast<float>(lod);
         if(!BindConstants(context,constants,error)){success=false;break;}
         if(lod==0) {lastNear_=constants;lastNearValid_=true;}
         if(lod==3&&input.wind[3]>0) {const float factors[4]{};context->OMSetBlendState(farBlend_.Get(),factors,~0u);}
         if(!depthOnly)context->PSSetShader(lod<2&&input.detail[0]>0?psSurface_.Get():ps_.Get(),nullptr,0);
-        context->DrawInstancedIndirect(selection_.Arguments(),lod*16);
+        DrawIndirect(context,selection_.Arguments(),lod*16);
     }
     ID3D11ShaderResourceView* nullSrvs[3]{};context->VSSetShaderResources(0,3,nullSrvs);context->PSSetShaderResources(2,1,nullSrvs);
     BindPlantShadow(context,!depthOnly);
-    if(success&&!DrawPlants(context,view,input,error))success=false;
+    if(success&&tiers&&!DrawPlants(context,view,input,depthOnly,error))success=false;
     if(success&&!meshFailed_&&meshWorld_&&meshFrame_&&!meshFrame_->rows.empty()) {
         const bool timed=select&&meshReady_;std::string meshError;
         if(select) {
@@ -434,7 +473,7 @@ bool Pipeline::RunAndDraw(ID3D11DeviceContext* context,ID3D11RenderTargetView* c
             if(!RunMeshPlants(context,view,meshError))meshFailed_=true;
             if(timed)meshTelemetry_.SelectionDone(context);
         }
-        if(!meshFailed_&&meshSelected_) {
+        if(tiers&&!meshFailed_&&meshSelected_) {
             const float factors[4]{};context->OMSetBlendState(blend_.Get(),factors,~0u);
             if(!meshPlants_.Draw(context,*meshFrame_,meshSelection_.MeshArguments(),meshSelection_.MeshInstances(),meshError))meshFailed_=true;
         }
@@ -443,6 +482,7 @@ bool Pipeline::RunAndDraw(ID3D11DeviceContext* context,ID3D11RenderTargetView* c
     }
     UnbindPlantShadow(context);
     UnbindSurface(context);
+    if(success&&depthOnly)early.tiers=tiers;
     if(select)telemetry_.End(context,selection_.Statistics());
     return success;
 }

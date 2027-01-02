@@ -2570,7 +2570,7 @@ void Render() {
         std::string atlasError;
         if(!surfaceAtlas.Update(device,surfaceImage,atlasError)) {SKSE::log::error("NMN surface atlas: {}; drawn without",atlasError);surfaceImage=nullptr;surfaceAtlas.Update(device,nullptr,atlasError);}
         pipeline.SetSurface(surfaceAtlas.View());farPipeline.SetSurface(nullptr);
-        pipeline.SetDepthTiers(static_cast<unsigned>(depthPassTiers));farPipeline.SetDepthTiers(static_cast<unsigned>(depthPassTiers));
+        pipeline.SetDepthTiers(static_cast<unsigned>(depthPassTiers));
         farConstants.detail[0]=0;
     }
     if(farGrass&&farGroundMode&&!farGroundFailed) {
@@ -2696,6 +2696,7 @@ void Render() {
             farPipeline.StagePlacement(FarLimits(),std::move(farPending->snapshot),farPending->validated);farPending.reset();farResident=true;
         }
         if(farPipelineReady) {
+            farPipeline.SetDepthTiers(static_cast<unsigned>(depthPassTiers));
             farPipeline.SetWind(windFrame);farPipeline.SetFronts(frontsA,frontsB);farPipeline.SetBursts(burstA,burstB);farPipeline.SetHonami(honamiA,honamiB);farPipeline.SetBuffet(buffetA,buffetB);farPipeline.SetMotionTarget(motion);
             farPipeline.SetThinning(farThinning.fullDistance,farThinning.keepScale,farThinning.active);
             farPipeline.SetHandover(CurrentFarHandover());
@@ -2763,9 +2764,9 @@ void RenderColour(bool beforeEffects=false) {
     for(unsigned eye=0;eye<eyeCount;++eye) {
         const D3D11_VIEWPORT* port=eyeCount>1?&eyeDraws[eye].viewport:&colourPass.viewport;
         Constants c=colourPass.constants;ForEye(c,eye);
-        if(!pipeline.DrawSelected(context,color,depth,colourPass.view,c,colourPass.way.tests,error,port)) {failed=true;ClearGrassView();SKSE::log::error("NMN grass disabled: {}",error);return;}
+        if(!pipeline.DrawSelected(context,color,depth,colourPass.view,c,colourPass.way.tests,error,port,eye!=0)) {failed=true;ClearGrassView();SKSE::log::error("NMN grass disabled: {}",error);return;}
         c=colourPass.farConstants;ForEye(c,eye);
-        if(colourPass.farPool&&farPipelineReady&&!farFailed&&!farPipeline.DrawSelected(context,color,depth,colourPass.view,c,colourPass.way.tests,error,port)) {farFailed=true;SKSE::log::error("NMN far grass disabled: {}",error);}
+        if(colourPass.farPool&&farPipelineReady&&!farFailed&&!farPipeline.DrawSelected(context,color,depth,colourPass.view,c,colourPass.way.tests,error,port,eye!=0)) {farFailed=true;SKSE::log::error("NMN far grass disabled: {}",error);}
     }
     ++colourDrawn;if(beforeEffects)++colourBeforeEffectsFrames;
 }

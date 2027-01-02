@@ -45,6 +45,7 @@ void CheckFarCache();
 void CheckFarSource();
 void CheckCapture(D3D_DRIVER_TYPE driver);
 void CheckTreeCards(D3D_DRIVER_TYPE driver);
+void CheckOptimized(D3D_DRIVER_TYPE driver);
 namespace {
 D3D_DRIVER_TYPE testDriver=D3D_DRIVER_TYPE_WARP;
 void Require(bool condition,const std::string& message) {if(!condition)throw std::runtime_error(message);}
@@ -929,6 +930,7 @@ void CheckEnbSafe() {
         {"capture cut-out VS",programs->captureCutoutVertex.Get()},{"capture cut-out PS",programs->captureCutoutPixel.Get()},
         {"far ground VS",programs->groundVertex.Get()},{"far ground PS",programs->groundPixel.Get()},{"far tuft VS",programs->tuftVertex.Get()},{"far tuft PS",programs->tuftPixel.Get()},
         {"plant VS",programs->plantVertex.Get()},{"plant PS",programs->plantPixel.Get()},{"textured plant PS",programs->plantPixelTextured.Get()},{"grass surface PS",programs->pixelSurface.Get()},
+        {"plant depth PS",programs->plantPixelDepth.Get()},{"textured plant depth PS",programs->plantPixelDepthTextured.Get()},
         {"mesh plant VS",programs->meshVertex.Get()},{"mesh plant PS",programs->meshPixel.Get()},
         {"tree card VS",programs->cardVertex.Get()},{"tree card PS",programs->cardPixel.Get()},
         {"tree card samples VS",programs->cardDownVertex.Get()},{"tree card samples PS",programs->cardDownPixel.Get()},
@@ -1805,7 +1807,8 @@ int main(int argc,char** argv) {
         std::vector<std::string> wanted;for(int i=1;i<argc;++i)if(const std::string a=argv[i];a=="--hardware")testDriver=D3D_DRIVER_TYPE_HARDWARE;else wanted.push_back(a);
         if(wanted.size()==2&&wanted[0]=="areas") {CheckSplitPresets(wanted[1]);return 0;}
         const std::pair<const char*,void(*)()> parts[]{{"core",[]{CheckSeasonMarks();CheckShaderCache();CheckCore();CheckGround();CheckFarCache();CheckFarSource();}},{"selection",[]{CheckSelection(testDriver);}},
-            {"draw",[]{CheckCapture(testDriver);CheckGPU();CheckEarlyGrass();}},{"plants",[]{CheckPlantDraw();CheckMeshPlantDraw();CheckSurfaceDraw();}},{"trees",[]{CheckTreeCards(testDriver);}}};
+            {"draw",[]{CheckCapture(testDriver);CheckGPU();CheckEarlyGrass();}},{"plants",[]{CheckPlantDraw();CheckMeshPlantDraw();CheckSurfaceDraw();}},{"trees",[]{CheckTreeCards(testDriver);}},
+            {"optimized",[]{CheckOptimized(testDriver);}}};
         for(const auto& w:wanted)Require(std::any_of(std::begin(parts),std::end(parts),[&](const auto& p){return w==p.first;}),"no part named "+w);
         if(!wanted.empty()&&std::find(wanted.begin(),wanted.end(),"core")==wanted.end())UseShaderCache(std::filesystem::path(NMN_TEST_OUTPUT).parent_path()/"TestShaders");
         for(const auto& [name,run]:parts)if(wanted.empty()||std::find(wanted.begin(),wanted.end(),name)!=wanted.end())run();

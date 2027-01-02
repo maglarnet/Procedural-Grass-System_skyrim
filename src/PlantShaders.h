@@ -99,8 +99,9 @@ Varying PlantVS(uint vertex:SV_VertexID,uint instance:SV_InstanceID) {
     Varying o;
     o.position=mul(mul(float4(relative,1),View),Projection);
     o.normal=normal;o.relative=relative;o.surface=float4(v.surface,v.translucency,saturate(now.z/max(info.shape.x*scale,1e-3)));o.dither=float4(UnpackHalf2(copy.dither),0,0);
-    o.now=mul(float4(relative,1),ViewProjNow);o.prev=o.now;
+    o.now=o.prev=float4(0,0,0,1);
     [branch] if(Motion.y>0.5) {
+        o.now=mul(float4(relative,1),ViewProjNow);
         float3 before=p,beforeNormal=n;
         Move(before,beforeNormal,v,info,scale,UnpackHalf2(copy.windPrev),UnpackHalf2(copy.pressPrev),PrevAdjust.w,copy.gust,span,phase,rate);
         o.prev=mul(float4(copy.position-PrevAdjust.xyz+before,1),ViewProjPrev);
@@ -130,23 +131,37 @@ float3x3 PlantFrame(float3 n,float3 p,float2 uv) {
     const float invmax=rsqrt(max(max(dot(t,t),dot(b,b)),1e-20));
     return float3x3(t*invmax,b*invmax,n);
 }
-#endif
-struct Output {float4 color:SV_Target0;float2 motion:SV_Target1;};
-Output PlantPS(Varying input,bool front:SV_IsFrontFace) {
-    Output result;
-    const float n=frac(52.9829189*frac(dot(input.position.xy,float2(0.06711056,0.00583715))));
-    if(n<input.dither.x||n>=input.dither.y)discard;
-#ifdef NMN_PLANT_TEXTURE
+float4 CutTexel(Varying input,out float complex) {
     float texWidth,texHeight;PlantTexture.GetDimensions(texWidth,texHeight);
     const float3 mark=PlantTexture.Load(int3(0,int(texHeight)-1,0)).xyz*2-1;
-    const float complex=abs(length(mark)-1)<0.03?1:0;
+    complex=abs(length(mark)-1)<0.03?1:0;
     const float2 uv=float2(input.surface.x,input.surface.y*lerp(1,0.5,complex));
     const float4 texel=PlantTexture.Sample(PlantSampler,uv);
-    const float4 mappedTexel=PlantTexture.Sample(PlantSampler,float2(input.surface.x,0.5+input.surface.y*0.5));
-    const float3 mapped=mappedTexel.xyz*2-1;
     const float2 dx=ddx_coarse(uv)*float2(texWidth,texHeight),dy=ddy_coarse(uv)*float2(texWidth,texHeight);
     const float level=0.5*log2(max(max(dot(dx,dx),dot(dy,dy)),1e-8));
     if(texel.a*(1+max(level,0)*0.25)<PlantAlpha)discard;
+    return texel;
+}
+#endif
+// Both passes must discard exactly the same samples at LOD transitions and alpha cutouts.
+void PlantDither(Varying input) {
+    const float n=frac(52.9829189*frac(dot(input.position.xy,float2(0.06711056,0.00583715))));
+    if(n<input.dither.x||n>=input.dither.y)discard;
+}
+void PlantDepthPS(Varying input) {
+    PlantDither(input);
+#ifdef NMN_PLANT_TEXTURE
+    float complex;CutTexel(input,complex);
+#endif
+}
+struct Output {float4 color:SV_Target0;float2 motion:SV_Target1;};
+Output PlantPS(Varying input,bool front:SV_IsFrontFace) {
+    Output result;
+    PlantDither(input);
+#ifdef NMN_PLANT_TEXTURE
+    float complex;const float4 texel=CutTexel(input,complex);
+    const float4 mappedTexel=PlantTexture.Sample(PlantSampler,float2(input.surface.x,0.5+input.surface.y*0.5));
+    const float3 mapped=mappedTexel.xyz*2-1;
 #endif
     result.motion=Motion.y>0.5?float2(-0.5,0.5)*(input.now.xy/input.now.w-input.prev.xy/input.prev.w):float2(0,0);
     if(DebugLod>0.5) {result.color=float4(input.albedo,1);return result;}

@@ -22,11 +22,11 @@ bool BuildPrograms(ShaderCache& cache,Programs& programs,std::string& error) {
         return cache.Compile({.source=source,.file=file,.entry=entry,.target=target,.flags=flags,.macros=macros},output.ReleaseAndGetAddressOf(),error);
     };
     constexpr unsigned flags=D3DCOMPILE_ENABLE_STRICTNESS|D3DCOMPILE_WARNINGS_ARE_ERRORS;
-    if(!compile(ShaderSource,"NMN_Grass.hlsl","VSMain","vs_5_0",flags,programs.vertex)||
-       !compile(ShaderSource,"NMN_Grass.hlsl","PSMain","ps_5_0",flags,programs.pixel))return false;
+    if(!compile(ShaderSource,"NMN_Grass.hlsl","VSMain","vs_5_0",flags|D3DCOMPILE_OPTIMIZATION_LEVEL3,programs.vertex)||
+       !compile(ShaderSource,"NMN_Grass.hlsl","PSMain","ps_5_0",flags|D3DCOMPILE_OPTIMIZATION_LEVEL3,programs.pixel))return false;
     {
         const D3D_SHADER_MACRO surface[]{{"NMN_SURFACE","1"},{nullptr,nullptr}};
-        if(!compile(ShaderSource,"NMN_Grass.hlsl","PSMain","ps_5_0",flags,programs.pixelSurface,surface))return false;
+        if(!compile(ShaderSource,"NMN_Grass.hlsl","PSMain","ps_5_0",flags|D3DCOMPILE_OPTIMIZATION_LEVEL3,programs.pixelSurface,surface))return false;
     }
     const char* entries[]{"CullTiles","Classify","ScanRoots","ScanGroups","BuildArguments","Expand","PlantCount","PlantArguments","PlantEmit","MeshCount","MeshArguments","MeshEmit"};
     for(unsigned i=0;i<12;++i)if(!compile(SelectionSource,"NMN_GrassSelection.hlsl",entries[i],"cs_5_0",flags|D3DCOMPILE_OPTIMIZATION_LEVEL3,programs.compute[i]))return false;
@@ -47,10 +47,12 @@ bool BuildPrograms(ShaderCache& cache,Programs& programs,std::string& error) {
     if(!compile(MarksCutSource,"NMN_GrassCuts.hlsl","StampCuts","cs_5_0",flags|D3DCOMPILE_OPTIMIZATION_LEVEL3,programs.marksCut))return false;
     if(!compile(BloodStampSource,"NMN_GrassBlood.hlsl","StampBlood","cs_5_0",flags|D3DCOMPILE_OPTIMIZATION_LEVEL3,programs.bloodStamp))return false;
     if(!compile(PlantSource,"NMN_GrassPlants.hlsl","PlantVS","vs_5_0",flags|D3DCOMPILE_OPTIMIZATION_LEVEL3,programs.plantVertex)||
-       !compile(PlantSource,"NMN_GrassPlants.hlsl","PlantPS","ps_5_0",flags|D3DCOMPILE_OPTIMIZATION_LEVEL3,programs.plantPixel))return false;
+       !compile(PlantSource,"NMN_GrassPlants.hlsl","PlantPS","ps_5_0",flags|D3DCOMPILE_OPTIMIZATION_LEVEL3,programs.plantPixel)||
+       !compile(PlantSource,"NMN_GrassPlants.hlsl","PlantDepthPS","ps_5_0",flags|D3DCOMPILE_OPTIMIZATION_LEVEL3,programs.plantPixelDepth))return false;
     {
         const D3D_SHADER_MACRO texture[]{{"NMN_PLANT_TEXTURE","1"},{nullptr,nullptr}};
-        if(!compile(PlantSource,"NMN_GrassPlants.hlsl","PlantPS","ps_5_0",flags|D3DCOMPILE_OPTIMIZATION_LEVEL3,programs.plantPixelTextured,texture))return false;
+        if(!compile(PlantSource,"NMN_GrassPlants.hlsl","PlantPS","ps_5_0",flags|D3DCOMPILE_OPTIMIZATION_LEVEL3,programs.plantPixelTextured,texture)||
+           !compile(PlantSource,"NMN_GrassPlants.hlsl","PlantDepthPS","ps_5_0",flags|D3DCOMPILE_OPTIMIZATION_LEVEL3,programs.plantPixelDepthTextured,texture))return false;
     }
     if(!compile(MeshPlantSource,"NMN_GrassMeshPlants.hlsl","MeshVS","vs_5_0",flags|D3DCOMPILE_OPTIMIZATION_LEVEL3,programs.meshVertex)||
        !compile(MeshPlantSource,"NMN_GrassMeshPlants.hlsl","MeshPS","ps_5_0",flags|D3DCOMPILE_OPTIMIZATION_LEVEL3,programs.meshPixel))return false;
