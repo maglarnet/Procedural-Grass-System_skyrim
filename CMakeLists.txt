@@ -43,9 +43,10 @@ if(NMN_BUILD_PLUGIN)
 endif()
 
 enable_testing()
-add_executable(NMN_GrassCheck tools/GrassCheck.cpp tools/SelectionCheck.cpp tools/GroundCheck.cpp tools/FarCacheCheck.cpp tools/FarSourceCheck.cpp tools/CaptureCheck.cpp tools/TreeCardsCheck.cpp)
+# Compile the pipeline with draw observation only for the D3D11 checks.
+add_executable(NMN_GrassCheck src/GrassPipeline.cpp tools/GrassCheck.cpp tools/SelectionCheck.cpp tools/GroundCheck.cpp tools/FarCacheCheck.cpp tools/FarSourceCheck.cpp tools/CaptureCheck.cpp tools/TreeCardsCheck.cpp tools/OptimizationCheck.cpp)
 target_link_libraries(NMN_GrassCheck PRIVATE NMN_GrassCore NMN_GrassGPU NMN_FarPlacement)
 target_compile_definitions(NMN_GrassCheck PRIVATE NMN_TEST_OUTPUT="${CMAKE_CURRENT_BINARY_DIR}/NMN_GrassPreview.ppm" NMN_LOOKS_DIR="${CMAKE_CURRENT_SOURCE_DIR}/dist/GrassLooks" NMN_PLANTS_DIR="${CMAKE_CURRENT_SOURCE_DIR}/dist/Plants")
-foreach(part core selection draw plants trees)
+foreach(part core selection draw plants trees optimized)
     add_test(NAME NMN_GrassCheck_${part} COMMAND NMN_GrassCheck ${part})
 endforeach()

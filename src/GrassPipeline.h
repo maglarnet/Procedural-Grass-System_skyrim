@@ -50,6 +50,11 @@ void SkyShape(Constants& constants,float strength);
 void AmbientFromSky(Constants& constants);
 SpeciesRow MakeSpeciesRow(const Constants& constants,const Limits& limits);
 enum class DrawPass {Full,DepthOnly,ColourOnly};
+// Keep the whole prepass unless the pool starts outside the requested tiers.
+inline unsigned EarlyTiers(const Limits& limits,unsigned tiers) {
+    if(!tiers)return 0;
+    return limits.minDrawRange<(tiers==1?limits.nearEnd:tiers==2?limits.middleEnd:limits.farEnd)?std::min(tiers,3u):0;
+}
 class Pipeline {
 public:
     bool Create(ID3D11Device* device, unsigned capacity, std::string& error);
@@ -58,7 +63,7 @@ public:
     bool DrawGenerated(ID3D11DeviceContext* context,ID3D11RenderTargetView* color,ID3D11DepthStencilView* depth,
         const World& world,const View& view,const Constants& constants,bool reversed,std::string& error,DrawPass pass=DrawPass::Full,const D3D11_VIEWPORT* viewport=nullptr);
     bool DrawSelected(ID3D11DeviceContext* context,ID3D11RenderTargetView* color,ID3D11DepthStencilView* depth,
-        const View& view,const Constants& constants,bool reversed,std::string& error,const D3D11_VIEWPORT* viewport=nullptr);
+        const View& view,const Constants& constants,bool reversed,std::string& error,const D3D11_VIEWPORT* viewport=nullptr,bool secondEye=false);
     void StagePlacement(const Limits& limits,Snapshot&& snapshot,bool validated);
     bool DrawStaged(ID3D11DeviceContext* context,ID3D11RenderTargetView* color,ID3D11DepthStencilView* depth,
         const View& view,const Constants& constants,bool reversed,std::string& error,DrawPass pass=DrawPass::Full,const D3D11_VIEWPORT* viewport=nullptr);
@@ -80,7 +85,7 @@ public:
     const TelemetrySample& MeshStatistics() const {return meshTelemetry_.Latest();}
     std::string TakeMeshError() {return std::exchange(meshError_,std::string{});}
     void SetSurface(ID3D11ShaderResourceView* atlas) {surface_=atlas;}
-    void SetDepthTiers(unsigned tiers) {depthTiers_=tiers<1?1:tiers>3?3:tiers;}
+    void SetDepthTiers(unsigned tiers) {depthTiers_=std::min(tiers,3u);}
     void SetFronts(const float a[4],const float b[4]) {selection_.SetFronts(a,b);meshSelection_.SetFronts(a,b);}
     void SetBursts(const float a[4],const float b[4]) {selection_.SetBursts(a,b);meshSelection_.SetBursts(a,b);}
     void SetHonami(const float a[4],const float b[4]) {selection_.SetHonami(a,b);meshSelection_.SetHonami(a,b);}
@@ -116,7 +121,7 @@ private:
     bool CreateReferenceBuffer(ID3D11Device* device,std::string& error);
     bool UpdateSpecies(ID3D11DeviceContext* context,const Constants& constants,const Limits& limits,std::string& error);
     bool UpdatePlants(ID3D11DeviceContext* context,std::string& error);
-    bool DrawPlants(ID3D11DeviceContext* context,const View& view,const Constants& input,std::string& error);
+    bool DrawPlants(ID3D11DeviceContext* context,const View& view,const Constants& input,bool depthOnly,std::string& error);
     void Bind(ID3D11DeviceContext* context,ID3D11RenderTargetView* color,ID3D11DepthStencilView* depth,bool reversed);
     bool BindConstants(ID3D11DeviceContext* context,const Constants& constants,std::string& error);
     void BindSurface(ID3D11DeviceContext* context);
@@ -142,7 +147,7 @@ private:
     const World* meshWorld_{};const World* meshUploadedWorld_{};std::uint64_t meshRevision_{},meshTopology_{};
     Microsoft::WRL::ComPtr<ID3D11Buffer> meshTypes_;Microsoft::WRL::ComPtr<ID3D11ShaderResourceView> meshTypesSrv_;std::vector<MeshTypeRow> meshRows_;
     Microsoft::WRL::ComPtr<ID3D11VertexShader> plantVs_;Microsoft::WRL::ComPtr<ID3D11PixelShader> plantPs_;
-    Microsoft::WRL::ComPtr<ID3D11PixelShader> plantPsTextured_;Microsoft::WRL::ComPtr<ID3D11SamplerState> plantSampler_;
+    Microsoft::WRL::ComPtr<ID3D11PixelShader> plantPsTextured_,plantPsDepth_,plantPsDepthTextured_;Microsoft::WRL::ComPtr<ID3D11SamplerState> plantSampler_;
     std::vector<ID3D11ShaderResourceView*> plantTextures_;
     Microsoft::WRL::ComPtr<ID3D11Buffer> plantVertices_,plantTable_,plantDraw_;
     Microsoft::WRL::ComPtr<ID3D11ShaderResourceView> plantVerticesSrv_,plantTableSrv_;
@@ -152,7 +157,15 @@ private:
     Microsoft::WRL::ComPtr<ID3D11RasterizerState> raster_;
     Microsoft::WRL::ComPtr<ID3D11BlendState> blend_,farBlend_;
     unsigned depthTiers_=3;
-    Microsoft::WRL::ComPtr<ID3D11DepthStencilState> depth_[2];
+    Microsoft::WRL::ComPtr<ID3D11DepthStencilState> depth_[2],depthEqual_;
+    // One selection serves both eyes. Each depth pass belongs to just one subsequent colour draw.
+    struct EarlyDepth {
+        unsigned tiers{};
+        ID3D11DepthStencilView* target{};
+        D3D11_VIEWPORT viewport{};
+        bool reversed{};
+        Constants constants{};
+    } earlyDepth_[2];
     Constants lastNear_{};bool lastNearValid_{};
     Microsoft::WRL::ComPtr<ID3D11Buffer> casterArgs_;Microsoft::WRL::ComPtr<ID3D11RasterizerState> casterRaster_;
     struct CasterTimer {Microsoft::WRL::ComPtr<ID3D11Query> disjoint,begin,end;bool pending{};};

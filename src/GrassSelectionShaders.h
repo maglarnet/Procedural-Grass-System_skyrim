@@ -193,23 +193,21 @@ float Buffet(float2 q,float time) {
     const float s=saturate(ValueNoise(q.x*BuffetB.x,q.y*BuffetB.x,time,BuffetSeed)*2.5-0.3);
     return s*s*(3-2*s);
 }
-void AirBend(float3 at,uint seed,out float2 bendNow,out float2 bendPrev,out float gust) {
-    const float frontNow=GustFront(at.xy-WindNowB.xy,WindNowB.z*0.5),frontPrev=GustFront(at.xy-WindPrevB.xy,WindPrevB.z*0.5);
-    float burstNow=0,burstPrev=0;
-    [branch] if(BurstB.z>0) {
-        const float take=BurstB.z*(0.75+0.5*Random(seed+31u));
-        burstNow=max(GustBurst(at.xy-BurstA.xy)*take,-0.5);burstPrev=max(GustBurst(at.xy-BurstA.zw)*take,-0.5);
-    }
-    float waveNow=0,wavePrev=0;
-    [branch] if(HonamiB.z>0) {
-        waveNow=Honami(at.xy-HonamiA.xy,at.xy-WindNowB.xy)*HonamiB.z;wavePrev=Honami(at.xy-HonamiA.zw,at.xy-WindPrevB.xy)*HonamiB.z;
-    }
-    [branch] if(BuffetB.y>0) {
-        waveNow+=Buffet(at.xy-BuffetA.xy,BuffetB.z)*BuffetB.y;wavePrev+=Buffet(at.xy-BuffetA.zw,BuffetB.w)*BuffetB.y;
-    }
-    bendNow=WindBend(WindAt(at,WindNowA,WindNowB,WindScale.z,frontNow+burstNow+waveNow))*(1+0.5*frontNow+0.35*burstNow+0.35*waveNow);
-    bendPrev=WindBend(WindAt(at,WindPrevA,WindPrevB,WindScale.w,frontPrev+burstPrev+wavePrev))*(1+0.5*frontPrev+0.35*burstPrev+0.35*wavePrev);
-    gust=frontNow+max(burstNow,0)+waveNow;
+float2 AirBendAt(float3 at,float take,float4 a,float4 b,float amplitude,float2 burstFrom,float2 crestsFrom,float2 buffetFrom,float buffetTime,out float gust) {
+    const float front=GustFront(at.xy-b.xy,b.z*0.5);
+    float burst=0,wave=0;
+    [branch] if(BurstB.z>0)burst=max(GustBurst(at.xy-burstFrom)*take,-0.5);
+    [branch] if(HonamiB.z>0)wave=Honami(at.xy-crestsFrom,at.xy-b.xy)*HonamiB.z;
+    [branch] if(BuffetB.y>0)wave+=Buffet(at.xy-buffetFrom,buffetTime)*BuffetB.y;
+    gust=front+max(burst,0)+wave;
+    return WindBend(WindAt(at,a,b,amplitude,front+burst+wave))*(1+0.5*front+0.35*burst+0.35*wave);
+}
+// `before` asks for the last frame's bend too. Only the motion of the two near tiers is drawn from it (GrassShaders.h: Lod<1.5), so the further blades leave it out.
+void AirBend(float3 at,uint seed,bool before,out float2 bendNow,out float2 bendPrev,out float gust) {
+    const float take=BurstB.z*(0.75+0.5*Random(seed+31u));
+    bendNow=AirBendAt(at,take,WindNowA,WindNowB,WindScale.z,BurstA.xy,HonamiA.xy,BuffetA.xy,BuffetB.z,gust);
+    bendPrev=bendNow;
+    [branch] if(before) {float ignored;bendPrev=AirBendAt(at,take,WindPrevA,WindPrevB,WindScale.w,BurstA.zw,HonamiA.zw,BuffetA.zw,BuffetB.w,ignored);}
 }
 float Lattice2(int x,int y,uint seed) {return (float)(Hash(((uint)x*0x8da6b343u)^((uint)y*0xd8163841u)^seed)>>8)*(2.0/16777216.0)-1.0;}
 float Noise2(float2 p,uint seed) {
@@ -676,7 +674,7 @@ Blade MakeBlade(float3 position,uint seed,uint clump,float blades,float farFade,
     }
     float2 bendNow=0,bendPrev=0;float gust=0;
     [branch] if(WindShape.w>0.5) {
-        AirBend(root.position+float3(0,0,sp.dims.y*0.5),root.seed,bendNow,bendPrev,gust);
+        AirBend(root.position+float3(0,0,sp.dims.y*0.5),root.seed,lod<2,bendNow,bendPrev,gust);
     }
     if(output==0) {
         Blade probe=MakeBlade(root.position,root.seed,root.seed,blades,farFade,d,growth,root.edge,root.scale,widthBoost,bendNow,bendPrev,tint,false,gust,species,sp.dims,sp.style.x,sp.extra.y,false,float4(0,0,0,0));
@@ -847,7 +845,7 @@ uint PlantSlot(uint plant,uint variant,uint lod) {
     if(Style.z>0)scale*=saturate((d-Style.y)/Style.z);
     float2 bendNow=0,bendPrev=0;float gust=0;
     [branch] if(WindShape.w>0.5) {
-        AirBend(root.position+float3(0,0,info.shape.x*0.5),root.seed,bendNow,bendPrev,gust);
+        AirBend(root.position+float3(0,0,info.shape.x*0.5),root.seed,true,bendNow,bendPrev,gust);
     }
     float2 foldNow=0,foldPrev=0;
     [branch] if(ContactB.w>0.5&&length(root.position.xy-ContactB.xy)<ContactA.z*0.5+64) {
@@ -931,7 +929,7 @@ bool MeshVisible(Root root,MeshType type) {
     const float h=max(type.shape.x*size,8.0);
     float2 bendNow=0,bendPrev=0;
     [branch] if(WindShape.w>0.5) {
-        float gust;AirBend(root.position+float3(0,0,h*0.5),root.seed,bendNow,bendPrev,gust);
+        float gust;AirBend(root.position+float3(0,0,h*0.5),root.seed,true,bendNow,bendPrev,gust);
     }
     float2 foldNow=0,foldPrev=0;
     [branch] if(ContactB.w>0.5&&length(root.position.xy-ContactB.xy)<ContactA.z*0.5+64) {
